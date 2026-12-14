@@ -610,6 +610,21 @@ impl HidppController {
         snap
     }
 
+    pub fn poll_fast_state(&mut self) -> Option<(Option<i32>, Option<i32>)> {
+        let h = self.handle?;
+        let dpi = self.dpi_feat.and_then(|df| {
+            hidpp_request(h, self.dev_idx, df, 0x02, &[0x00], 35)
+                .map(|dr| (((dr[5] as i32) << 8) | (dr[6] as i32)).clamp(100, 25600))
+        });
+        let profile = self.onboard_feat.and_then(|ob| {
+            hidpp_request(h, self.dev_idx, ob, 0x04, &[], 35).map(|pr| {
+                let slot = ((pr[4] as i32) << 8) | (pr[5] as i32);
+                if (1..=self.profile_count).contains(&slot) { slot } else { 1 }
+            })
+        });
+        Some((dpi, profile))
+    }
+
     pub fn set_dpi(&mut self, dpi: i32, stage_idx: Option<usize>) -> bool {
         let clamped = dpi.clamp(100, 25600);
         if let Some(si) = stage_idx {
@@ -639,29 +654,84 @@ impl HidppController {
         self.req(self.rate_feat, 0x02, &[ms]).is_some()
     }
 
-    pub fn set_rgb_mode(&mut self, mode: &str, r: u8, g: u8, b: u8) -> bool {
-        if self.rgb_feat.is_none() && self.perkey_feat.is_none() {
-            return false;
+    pub fn set_rgb_mode(&mut self, mode: &str, r: u8, g: u8, b: u8) -> (bool, String) {
+        if self.handle.is_none() && !self.connect() {
+            return (false, "HID++ device not connected".into());
         }
-        let _ = self.req(self.onboard_feat, 0x01, &[0x02]); // Host mode for live RGB
-        let (rr, gg, bb) = if mode == "Off" || mode == "Off (Eco)" { (0, 0, 0) } else { (r, g, b) };
+        if self.rgb_feat.is_none() && self.perkey_feat.is_none() {
+            return (false, "No 0x8071/0x8081 RGB feature found".into());
+        }
+        let api_mode = if mode.starts_with("Off") { "Off" } else { mode };
+        let (rr, gg, bb) = if api_mode == "Off" { (0, 0, 0) } else { (r, g, b) };
+
+        let claim_sw = |this: &mut Self, val: u8| -> bool {
+            let Some(rf) = this.rgb_feat else { return false; };
+            this.req(Some(rf), 0x07, &[val]).is_some()
+                || this.req(Some(rf), 0x07, &[0xFF, val]).is_some()
+        };
+
+        if self.perkey_feat.is_some() {
+            if api_mode == "Cycle" {
+                let sw_rel = claim_sw(self, 0x00);
+                let mut cyc = false;
+                if let Some(rf) = self.rgb_feat {
+                    cyc = self.req(Some(rf), 0x01, &[0x00, 0x03, 0, 0, 0, 0, 0, 0x13, 0x88, 0x64]).is_some();
+                }
+                let ok = sw_rel || cyc;
+                return (ok, format!("RGB Cycle (swRel={} clCyc={} f8071={:?})", sw_rel, cyc, self.rgb_feat));
+            }
+
+            let sw_ok = claim_sw(self, 0x01);
+            let p1 = [1, rr, gg, bb, 2, rr, gg, bb, 3, rr, gg, bb, 4, rr, gg, bb];
+            let p2 = [5, rr, gg, bb, 6, rr, gg, bb, 7, rr, gg, bb, 8, rr, gg, bb];
+            let z1 = self.req(self.perkey_feat, 0x01, &p1).is_some();
+            let z5 = self.req(self.perkey_feat, 0x01, &p2).is_some();
+            let mut rng = false;
+            if !z1 || !z5 {
+                rng = self.req(self.perkey_feat, 0x05, &[1, 8, rr, gg, bb]).is_some();
+            }
+            let f7 = self.req(self.perkey_feat, 0x07, &[0x00, 0x00, 0x00, 0x00, 0x00]).is_some();
+            let f4 = if !f7 { self.req(self.perkey_feat, 0x04, &[0x00]).is_some() } else { false };
+
+            let mut br_ok = false;
+            if api_mode == "Breathing" && self.rgb_feat.is_some() && !(f7 || f4) {
+                br_ok = self.req(self.rgb_feat, 0x01, &[0x00, 0x0A, rr, gg, bb, 0x0B, 0xB8, 0x00, 0x64]).is_some();
+            }
+
+            let ok = ((z1 || z5 || rng) && (f7 || f4)) || br_ok;
+            let diag = format!(
+                "RGB {} [8081: sw={} z1={} z5={} rng={} f7={} f4={}{}]",
+                api_mode,
+                sw_ok as u8,
+                z1 as u8,
+                z5 as u8,
+                rng as u8,
+                f7 as u8,
+                f4 as u8,
+                if api_mode == "Breathing" { format!(" br={}", br_ok as u8) } else { String::new() }
+            );
+            return (ok, diag);
+        }
+
         let mut ok = false;
+        let sw_ok = claim_sw(self, 0x01);
         if let Some(rf) = self.rgb_feat {
             let count = self.rgb_clusters.max(1).min(4);
             for c_idx in 0..count {
-                let params: [u8; 10] = match mode {
-                    "Off" | "Off (Eco)" => [c_idx, 0x00, 0, 0, 0, 0, 0, 0, 0, 0],
-                    "Breathing" => [c_idx, 0x02, rr, gg, bb, 0x0B, 0xB8, 0x00, 0x64, 0],
-                    "Cycle" => [c_idx, 0x03, 0, 0, 0, 0, 0x13, 0x88, 0x64, 0],
-                    _ => [c_idx, 0x01, rr, gg, bb, 0, 0, 0, 0, 0],
+                let params_vec: Vec<u8> = match api_mode {
+                    "Off" => vec![c_idx, 0x00],
+                    "Fixed" => vec![c_idx, 0x01, rr, gg, bb, 0x00, 0x00],
+                    "Cycle" => vec![c_idx, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x13, 0x88, 0x64],
+                    "Breathing" => vec![c_idx, 0x0A, rr, gg, bb, 0x0B, 0xB8, 0x00, 0x64],
+                    _ => vec![c_idx, 0x00],
                 };
-                if self.req(Some(rf), 0x01, &params).is_some() {
+                if self.req(Some(rf), 0x01, &params_vec).is_some() {
                     ok = true;
                 }
             }
         }
         let _ = exe_dir();
         let _ = to_wide;
-        ok
+        (ok, format!("RGB {} [8071: sw={} ok={}]", api_mode, sw_ok as u8, ok as u8))
     }
 }

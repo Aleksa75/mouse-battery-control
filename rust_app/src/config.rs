@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crate::json::{parse_json, JsonVal};
 
-pub const DEFAULT_TAB_ORDER: [&str; 4] = ["Dashboard", "Notifications", "Mouse Control", "Sync & Backup"];
+pub const DEFAULT_TAB_ORDER: [&str; 4] = ["Dashboard", "Notifications", "Mouse Control", "Settings"];
 pub const VALID_THEMES: [&str; 4] = ["System", "Dark", "Light", "Matrix"];
 pub const VALID_ACCENT_MODES: [&str; 2] = ["Windows", "Default"];
 pub const VALID_LANGUAGES: [&str; 2] = ["en", "ru"];
@@ -98,7 +98,9 @@ pub struct AppConfig {
     pub max_history_days: i32,
     pub notification_sound: String,
     pub close_to_tray: bool,
+    pub start_minimized: bool,
     pub theme: String,
+    pub matrix_unlocked: bool,
     pub accent_mode: String,
     pub complementary_accent: bool,
     pub language: String,
@@ -129,7 +131,9 @@ impl Default for AppConfig {
             max_history_days: 30,
             notification_sound: "Default".to_string(),
             close_to_tray: true,
+            start_minimized: true,
             theme: "Dark".to_string(),
+            matrix_unlocked: false,
             accent_mode: "Windows".to_string(),
             complementary_accent: true,
             language: "en".to_string(),
@@ -147,8 +151,9 @@ impl Default for AppConfig {
 pub fn normalize_tab_order(order: &[String]) -> Vec<String> {
     let mut cleaned = Vec::new();
     for item in order {
-        if DEFAULT_TAB_ORDER.contains(&item.as_str()) && !cleaned.contains(item) {
-            cleaned.push(item.clone());
+        let mapped = if item == "Sync & Backup" { "Settings" } else { item.as_str() };
+        if DEFAULT_TAB_ORDER.contains(&mapped) && !cleaned.iter().any(|x| x == mapped) {
+            cleaned.push(mapped.to_string());
         }
     }
     for &def in &DEFAULT_TAB_ORDER {
@@ -269,6 +274,9 @@ pub fn validate_config(raw: &JsonVal, base: &AppConfig, strict: bool) -> Result<
     if let Some(v) = raw.get("close_to_tray") {
         cfg.close_to_tray = val_bool(v, "close_to_tray", base.close_to_tray, strict)?;
     }
+    if let Some(v) = raw.get("start_minimized") {
+        cfg.start_minimized = val_bool(v, "start_minimized", base.start_minimized, strict)?;
+    }
     if let Some(v) = raw.get("auto_fetch_mouse_icons") {
         cfg.auto_fetch_mouse_icons = val_bool(v, "auto_fetch_mouse_icons", base.auto_fetch_mouse_icons, strict)?;
     }
@@ -281,6 +289,12 @@ pub fn validate_config(raw: &JsonVal, base: &AppConfig, strict: bool) -> Result<
     }
     if let Some(v) = raw.get("theme") {
         cfg.theme = val_enum(v, "theme", &VALID_THEMES, &base.theme, strict)?;
+    }
+    if let Some(v) = raw.get("matrix_unlocked") {
+        cfg.matrix_unlocked = val_bool(v, "matrix_unlocked", base.matrix_unlocked, strict)?;
+    }
+    if cfg.theme == "Matrix" {
+        cfg.matrix_unlocked = true;
     }
     if let Some(v) = raw.get("accent_mode") {
         cfg.accent_mode = val_enum(v, "accent_mode", &VALID_ACCENT_MODES, &base.accent_mode, strict)?;
@@ -386,7 +400,9 @@ impl AppConfig {
         entries.push(("max_history_days".into(), JsonVal::Num(self.max_history_days as f64)));
         entries.push(("notification_sound".into(), JsonVal::Str(self.notification_sound.clone())));
         entries.push(("close_to_tray".into(), JsonVal::Bool(self.close_to_tray)));
+        entries.push(("start_minimized".into(), JsonVal::Bool(self.start_minimized)));
         entries.push(("theme".into(), JsonVal::Str(self.theme.clone())));
+        entries.push(("matrix_unlocked".into(), JsonVal::Bool(self.matrix_unlocked)));
         entries.push(("accent_mode".into(), JsonVal::Str(self.accent_mode.clone())));
         entries.push(("complementary_accent".into(), JsonVal::Bool(self.complementary_accent)));
         entries.push(("language".into(), JsonVal::Str(self.language.clone())));

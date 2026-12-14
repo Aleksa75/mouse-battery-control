@@ -10,6 +10,7 @@ pub type Hwnd = Handle;
 #[allow(dead_code)]
 const SPI_GETMOUSE: u32 = 0x0003;
 const SPI_SETMOUSE: u32 = 0x0004;
+const SPI_GETWORKAREA: u32 = 0x0030;
 const SPI_GETWHEELSCROLLLINES: u32 = 0x0068;
 const SPI_SETWHEELSCROLLLINES: u32 = 0x0069;
 const SPI_GETMOUSESPEED: u32 = 0x0070;
@@ -42,6 +43,14 @@ const GAME_PATH_MARKERS: [&str; 9] = [
 struct LastInputInfo {
     cb_size: u32,
     dw_time: u32,
+}
+
+#[repr(C)]
+struct WorkRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
 }
 
 #[repr(C)]
@@ -280,6 +289,14 @@ pub fn detect_connection_type(is_charging: bool) -> (String, String) {
     ("lightspeed".into(), if is_charging { "LIGHTSPEED (Charging via USB)".into() } else { "LIGHTSPEED".into() })
 }
 
+pub fn get_primary_work_area() -> (i32, i32, i32, i32) {
+    let mut rc = WorkRect { left: 0, top: 0, right: 1920, bottom: 1040 };
+    unsafe {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut rc as *mut WorkRect as *mut c_void, 0);
+    }
+    (rc.left, rc.top, rc.right, rc.bottom)
+}
+
 pub fn get_autostart_enabled() -> bool {
     let sub = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
     let val = to_wide("MouseBatteryTray");
@@ -305,7 +322,7 @@ pub fn set_autostart_enabled(enabled: bool) -> bool {
         }
         let ok = if enabled {
             let exe = env::current_exe().unwrap_or_else(|_| PathBuf::from("MouseBatteryControl.exe"));
-            let cmd = format!("\"{}\"", exe.to_string_lossy());
+            let cmd = format!("\"{}\" --minimized", exe.to_string_lossy());
             let wcmd = to_wide(&cmd);
             RegSetValueExW(hk, val.as_ptr(), 0, REG_SZ, wcmd.as_ptr() as *const u8, (wcmd.len() * 2) as u32) == 0
         } else {

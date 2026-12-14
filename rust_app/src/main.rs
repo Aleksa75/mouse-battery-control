@@ -17,7 +17,9 @@ use std::io::{self, Write};
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::time::Instant;
+use std::sync::Mutex;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use config::{
     atomic_write_text, exe_dir, load_config, load_state, normalize_tab_order, save_config,
@@ -32,12 +34,15 @@ use monitor::{
 };
 use mouse::{
     detect_connection_type, get_autostart_enabled, get_idle_seconds, get_pointer_speed,
-    get_swap_buttons, get_wheel_scroll_lines, is_foreground_game, is_windows_light_theme,
-    open_folder, open_lghub, open_url, pick_file_dialog, read_windows_accent_hex,
-    set_autostart_enabled, set_enhance_pointer_precision, set_pointer_speed, set_swap_buttons,
-    set_wheel_scroll_lines, to_wide,
+    get_primary_work_area, get_swap_buttons, get_wheel_scroll_lines, is_foreground_game,
+    is_windows_light_theme, open_folder, open_lghub, open_url, pick_file_dialog,
+    read_windows_accent_hex, set_autostart_enabled, set_enhance_pointer_precision,
+    set_pointer_speed, set_swap_buttons, set_wheel_scroll_lines, to_wide,
 };
-use updater::{check_for_update, APP_VERSION};
+use updater::{
+    check_for_update, cleanup_old_update_artifacts, download_and_apply_update, UpdateCheckResult,
+    APP_VERSION,
+};
 use wv2::{
     com_add_ref, com_release, find_embedded_browser_webview_dll, new_com_callback,
     CreateWv2EnvInternalFn, EventToken, HResult, Handle, Hmodule, Hwnd, ICoreWebView2,
@@ -47,6 +52,8 @@ use wv2::{
 };
 
 static UI_HTML: &str = include_str!("ui.html");
+static G502X_PNG: &[u8] = include_bytes!("../../g502x_plus.png");
+static GENERIC_MOUSE_PNG: &[u8] = include_bytes!("../../generic_mouse.png");
 
 const WM_DESTROY: u32 = 0x0002;
 const WM_SIZE: u32 = 0x0005;
@@ -57,10 +64,13 @@ const WM_TIMER: u32 = 0x0113;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_RBUTTONUP: u32 = 0x0205;
 const WM_TRAYICON: u32 = 0x8001;
+const WM_APP_SHOW: u32 = 0x8002;
+const WM_APP_UPDATE_READY: u32 = 0x8003;
 
 const TRAY_ID: u32 = 1;
 const TIMER_TICK_1S: usize = 1;
 const TIMER_POLL: usize = 2;
+const TIMER_HID_FAST: usize = 3;
 const CMD_TRAY_OPEN: usize = 5001;
 const CMD_TRAY_REFRESH: usize = 5002;
 const CMD_TRAY_TEST: usize = 5003;
@@ -73,6 +83,7 @@ const WS_SYSMENU: u32 = 0x00080000;
 const WS_MINIMIZEBOX: u32 = 0x00020000;
 const WS_THICKFRAME: u32 = 0x00040000;
 const WS_MAXIMIZEBOX: u32 = 0x00010000;
+#[allow(dead_code)]
 const CW_USEDEFAULT: i32 = -2147483648i32;
 const SW_HIDE: i32 = 0;
 const SW_SHOWNORMAL: i32 = 1;
@@ -269,6 +280,8 @@ extern "system" {
     fn CreateIconIndirect(info: *const IconInfo) -> Handle;
     fn AdjustWindowRectEx(rc: *mut Rect, style: u32, menu: i32, ex_style: u32) -> i32;
     fn MulDiv(num: i32, mul: i32, div: i32) -> i32;
+    fn FindWindowW(cls: *const u16, title: *const u16) -> Hwnd;
+    fn PostMessageW(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -311,6 +324,8 @@ struct AppState {
     devices: Vec<DeviceBattery>,
     selected_slug: String,
     active_dev: DeviceBattery,
+    cached_icon_slug: String,
+    cached_icon_url: String,
     hidpp: HidppController,
     hid_snap: HidppSnapshot,
 
@@ -343,6 +358,8 @@ struct AppState {
     launch_ms: f64,
     launch_captured: bool,
     update_status: String,
+    pending_update: Option<UpdateCheckResult>,
+    last_bg_update_check_s: f64,
     toast_msg: Option<String>,
 
     // Tray & WebView2
@@ -380,6 +397,8 @@ impl Default for AppState {
                 vendor_id: 0x046D,
                 product_id: 0,
             },
+            cached_icon_slug: String::new(),
+            cached_icon_url: String::new(),
             hidpp: HidppController::default(),
             hid_snap: HidppSnapshot::default(),
             drain_rate: 1.5,
@@ -417,6 +436,8 @@ impl Default for AppState {
             launch_ms: 0.0,
             launch_captured: false,
             update_status: String::new(),
+            pending_update: None,
+            last_bg_update_check_s: 0.0,
             toast_msg: None,
             tray_icon: null_mut(),
             tray_added: false,
@@ -432,6 +453,29 @@ impl Default for AppState {
             wv2_last_hr: 0,
         }
     }
+}
+
+static BG_UPDATE_RESULT: Mutex<Option<UpdateCheckResult>> = Mutex::new(None);
+
+fn spawn_background_update_check(hwnd: Hwnd, update_source: Option<String>, delay_secs: u64) {
+    let hwnd_val = hwnd as usize;
+    thread::spawn(move || {
+        if delay_secs > 0 {
+            thread::sleep(Duration::from_secs(delay_secs));
+        }
+        let res = check_for_update(APP_VERSION, update_source.as_deref());
+        if res.status == "update_available" {
+            if let Ok(mut guard) = BG_UPDATE_RESULT.lock() {
+                *guard = Some(res);
+            }
+            unsafe {
+                let target = hwnd_val as Hwnd;
+                if !target.is_null() && IsWindow(target) != 0 {
+                    PostMessageW(target, WM_APP_UPDATE_READY, 0, 0);
+                }
+            }
+        }
+    });
 }
 
 thread_local! {
@@ -738,24 +782,122 @@ fn sync_titlebar_theme(st: &AppState) {
     unsafe { DwmSetWindowAttribute(st.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const i32 as *const c_void, 4); }
 }
 
+fn base64_encode(bytes: &[u8]) -> String {
+    const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = if chunk.len() > 1 { chunk[1] as usize } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as usize } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TBL[(n >> 18) & 63] as char);
+        out.push(TBL[(n >> 12) & 63] as char);
+        out.push(if chunk.len() > 1 { TBL[(n >> 6) & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TBL[n & 63] as char } else { '=' });
+    }
+    out
+}
+
+fn normalize_icon_slug(slug: &str) -> String {
+    let s = slug
+        .trim()
+        .to_ascii_lowercase()
+        .replace([' ', '-'], "_");
+    if s.is_empty() { "mouse".into() } else { s }
+}
+
+fn resolve_mouse_icon_data_url(slug: &str) -> String {
+    let norm = normalize_icon_slug(slug);
+    let base = exe_dir();
+    let candidates = [
+        base.join("icons").join(format!("{}.png", norm)),
+        base.join(format!("{}.png", norm)),
+    ];
+    for path in &candidates {
+        if let Ok(bytes) = fs::read(path) {
+            if !bytes.is_empty() && bytes.len() <= 2_000_000 {
+                let mime = if bytes.starts_with(&[0xFF, 0xD8]) {
+                    "image/jpeg"
+                } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+                    "image/webp"
+                } else {
+                    "image/png"
+                };
+                return format!("data:{};base64,{}", mime, base64_encode(&bytes));
+            }
+        }
+    }
+    let embedded = if norm.contains("g502x") { G502X_PNG } else { GENERIC_MOUSE_PNG };
+    format!("data:image/png;base64,{}", base64_encode(embedded))
+}
+
+fn downsample_history_for_ui<'a>(records: &[&'a HistoryRec]) -> Vec<&'a HistoryRec> {
+    if records.is_empty() {
+        return Vec::new();
+    }
+    let latest_ts = records.last().map(|h| h.ts_sec).unwrap_or(0.0);
+    let recent_cutoff = latest_ts - 86400.0;
+    let mut older: Vec<&HistoryRec> = Vec::new();
+    let mut recent: Vec<&HistoryRec> = Vec::new();
+    for &r in records {
+        if r.ts_sec < recent_cutoff {
+            older.push(r);
+        } else {
+            recent.push(r);
+        }
+    }
+    let mut older_kept: Vec<&HistoryRec> = Vec::new();
+    for &r in &older {
+        let keep = match older_kept.last() {
+            None => true,
+            Some(prev) => {
+                (r.pct.round() as i32) != (prev.pct.round() as i32)
+                    || r.charging != prev.charging
+                    || (r.ts_sec - prev.ts_sec) >= 1800.0
+            }
+        };
+        if keep {
+            older_kept.push(r);
+        }
+    }
+    let max_older = 1200usize.saturating_sub(recent.len()).max(2);
+    if older_kept.len() > max_older {
+        let mut thinned = Vec::with_capacity(max_older);
+        let last_idx = older_kept.len() - 1;
+        for i in 0..max_older {
+            let idx = if i == max_older - 1 {
+                last_idx
+            } else {
+                (i * last_idx) / (max_older - 1)
+            };
+            thinned.push(older_kept[idx]);
+        }
+        older_kept = thinned;
+    }
+    let mut out = older_kept;
+    out.extend(recent);
+    out
+}
+
 fn build_ui_state_json(st: &mut AppState) -> String {
     measure_memory(st);
+    if st.cached_icon_slug != st.active_dev.device || st.cached_icon_url.is_empty() {
+        st.cached_icon_url = resolve_mouse_icon_data_url(&st.active_dev.device);
+        st.cached_icon_slug = st.active_dev.device.clone();
+    }
     let dev_slug = &st.active_dev.device;
     let mut dev_hist: Vec<&HistoryRec> = st.history.iter().filter(|h| &h.device == dev_slug).collect();
     if dev_hist.is_empty() {
         dev_hist = st.history.iter().collect();
     }
-    if dev_hist.len() > 240 {
-        dev_hist = dev_hist.split_off(dev_hist.len() - 240);
-    }
+    dev_hist = downsample_history_for_ui(&dev_hist);
     let hist_arr: Vec<JsonVal> = dev_hist
         .iter()
         .map(|h| {
-            let label = if h.ts.len() >= 16 { format!("{} {}", &h.ts[5..10], &h.ts[11..16]) } else { h.ts.clone() };
             JsonVal::Obj(vec![
                 ("pct".into(), JsonVal::Num(h.pct)),
                 ("ts_sec".into(), JsonVal::Num(h.ts_sec)),
-                ("label".into(), JsonVal::Str(label)),
+                ("charging".into(), JsonVal::Bool(h.charging)),
             ])
         })
         .collect();
@@ -835,6 +977,7 @@ fn build_ui_state_json(st: &mut AppState) -> String {
         ("resolved_theme".into(), JsonVal::Str(resolve_theme(&st.cfg))),
         ("custom_accent_hex".into(), win_acc),
         ("device_name".into(), JsonVal::Str(st.active_dev.display_name.clone())),
+        ("device_icon".into(), JsonVal::Str(st.cached_icon_url.clone())),
         ("battery_pct".into(), JsonVal::Num(st.active_dev.percentage.unwrap_or(0.0))),
         ("charging".into(), JsonVal::Bool(st.active_dev.is_charging)),
         ("source".into(), JsonVal::Str(st.active_dev.source.clone())),
@@ -859,6 +1002,17 @@ fn build_ui_state_json(st: &mut AppState) -> String {
         ("child_priv_kb".into(), JsonVal::Num(st.child_priv_kb as f64)),
         ("launch_ms".into(), JsonVal::Num(st.launch_ms)),
         ("update_status".into(), JsonVal::Str(st.update_status.clone())),
+        (
+            "pending_update".into(),
+            match st.pending_update {
+                Some(ref u) => JsonVal::Obj(vec![
+                    ("version".into(), JsonVal::Str(u.latest_version.clone())),
+                    ("has_direct_download".into(), JsonVal::Bool(!u.asset_url.is_empty())),
+                    ("html_url".into(), JsonVal::Str(u.html_url.clone())),
+                ]),
+                None => JsonVal::Null,
+            },
+        ),
         ("toast".into(), toast_val),
         ("devices".into(), JsonVal::Arr(devs_arr)),
         ("history".into(), JsonVal::Arr(hist_arr)),
@@ -914,6 +1068,45 @@ fn handle_web_message(raw_json: &str) {
             }
             return;
         }
+        "pick_mouse_icon" => {
+            let (hwnd, slug) = APP.with(|cell| {
+                let st = cell.borrow();
+                (st.hwnd, st.active_dev.device.clone())
+            });
+            if let Some(p) = pick_file_dialog(
+                hwnd,
+                false,
+                "Select Custom Mouse Icon",
+                &[("Images", "*.png;*.jpg;*.jpeg;*.webp")],
+                "",
+                "png",
+            ) {
+                let norm = normalize_icon_slug(&slug);
+                let dest = exe_dir().join("icons").join(format!("{}.png", norm));
+                let copied = fs::read(&p)
+                    .ok()
+                    .filter(|b| !b.is_empty() && b.len() <= 2_000_000)
+                    .and_then(|bytes| {
+                        if let Some(parent) = dest.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        fs::write(&dest, &bytes).ok()
+                    })
+                    .is_some();
+                APP.with(|cell| {
+                    let mut st = cell.borrow_mut();
+                    if copied {
+                        st.cached_icon_slug.clear();
+                        st.cached_icon_url.clear();
+                        st.toast_msg = Some("Custom mouse icon updated".into());
+                    } else {
+                        st.toast_msg = Some("Could not load icon (max 2 MB)".into());
+                    }
+                    push_state_to_webview(&mut st);
+                });
+            }
+            return;
+        }
         "export_cfg" => {
             let hwnd = APP.with(|cell| cell.borrow().hwnd);
             if let Some(p) = pick_file_dialog(hwnd, true, "Export Preferences", &[("JSON files", "*.json")], "mouse_battery_preferences.json", "json") {
@@ -956,15 +1149,60 @@ fn handle_web_message(raw_json: &str) {
                 (st.hwnd, st.cfg.update_source.clone())
             });
             let res = check_for_update(APP_VERSION, src.as_deref());
-            if res.status == "update_available" && !res.download_url.is_empty() {
-                open_url(hwnd, &res.download_url);
+            if res.status == "update_available" && res.asset_url.is_empty() && !res.html_url.is_empty() {
+                open_url(hwnd, &res.html_url);
             }
             APP.with(|cell| {
                 let mut st = cell.borrow_mut();
+                st.pending_update = if res.status == "update_available" { Some(res.clone()) } else { None };
                 st.update_status = res.message.clone();
                 st.toast_msg = Some(res.message);
                 push_state_to_webview(&mut st);
             });
+            return;
+        }
+        "apply_update" => {
+            let (hwnd, pending) = APP.with(|cell| {
+                let st = cell.borrow();
+                (st.hwnd, st.pending_update.clone())
+            });
+            let Some(upd) = pending else {
+                APP.with(|cell| {
+                    let mut st = cell.borrow_mut();
+                    st.toast_msg = Some("Click Check for Updates first.".into());
+                    push_state_to_webview(&mut st);
+                });
+                return;
+            };
+            if upd.asset_url.is_empty() {
+                if !upd.html_url.is_empty() {
+                    open_url(hwnd, &upd.html_url);
+                }
+                return;
+            }
+            match download_and_apply_update(&upd.asset_url, &upd.expected_sha256) {
+                Ok(msg) => {
+                    APP.with(|cell| {
+                        let mut st = cell.borrow_mut();
+                        st.update_status = msg.clone();
+                        st.toast_msg = Some(msg);
+                        push_state_to_webview(&mut st);
+                    });
+                    unsafe {
+                        if !hwnd.is_null() {
+                            DestroyWindow(hwnd);
+                        }
+                    }
+                }
+                Err(err) => {
+                    APP.with(|cell| {
+                        let mut st = cell.borrow_mut();
+                        st.update_status = err.clone();
+                        st.toast_msg = Some(err);
+                        push_state_to_webview(&mut st);
+                    });
+                }
+            }
             return;
         }
         "lghub" => {
@@ -1022,6 +1260,21 @@ fn handle_web_message(raw_json: &str) {
                 st.toast_msg = Some("Refreshed battery status".into());
                 push_state_to_webview(&mut st);
             }
+            "unlock_matrix" => {
+                let force = msg.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+                st.cfg.matrix_unlocked = true;
+                let enter = force || st.cfg.theme != "Matrix";
+                st.cfg.theme = if enter { "Matrix".into() } else { "Dark".into() };
+                save_config(&st.cfg);
+                sync_titlebar_theme(&st);
+                sync_tray_icon(&mut st, false);
+                st.toast_msg = Some(if enter {
+                    "Wake up, Neo... Matrix theme unlocked!".into()
+                } else {
+                    "Switched back to Dark theme".into()
+                });
+                push_state_to_webview(&mut st);
+            }
             "set_cfg" => {
                 let key = msg.get("key").and_then(|v| v.as_str()).unwrap_or("");
                 let val = msg.get("value");
@@ -1029,6 +1282,9 @@ fn handle_web_message(raw_json: &str) {
                     ("theme", Some(v)) => {
                         if let Some(s) = v.as_str() {
                             st.cfg.theme = s.to_string();
+                            if s == "Matrix" {
+                                st.cfg.matrix_unlocked = true;
+                            }
                             sync_titlebar_theme(&st);
                             sync_tray_icon(&mut st, false);
                         }
@@ -1066,6 +1322,7 @@ fn handle_web_message(raw_json: &str) {
                 match msg.get("key").and_then(|v| v.as_str()).unwrap_or("") {
                     "notifications_enabled" => st.cfg.notifications_enabled = !st.cfg.notifications_enabled,
                     "close_to_tray" => st.cfg.close_to_tray = !st.cfg.close_to_tray,
+                    "start_minimized" => st.cfg.start_minimized = !st.cfg.start_minimized,
                     "complementary_accent" => st.cfg.complementary_accent = !st.cfg.complementary_accent,
                     "auto_fetch_mouse_icons" => st.cfg.auto_fetch_mouse_icons = !st.cfg.auto_fetch_mouse_icons,
                     "autostart" => {
@@ -1188,8 +1445,8 @@ fn handle_web_message(raw_json: &str) {
                 let mode = msg.get("mode").and_then(|v| v.as_str()).unwrap_or("Fixed");
                 let hex = msg.get("color").and_then(|v| v.as_str()).unwrap_or("#38BDF8").trim_start_matches('#');
                 let rgb = u32::from_str_radix(hex, 16).unwrap_or(0x38BDF8);
-                let ok = st.hidpp.set_rgb_mode(mode, ((rgb >> 16) & 0xFF) as u8, ((rgb >> 8) & 0xFF) as u8, (rgb & 0xFF) as u8);
-                st.toast_msg = Some(if ok { format!("RGB set to {}", mode) } else { "HID++ RGB unavailable".into() });
+                let (_ok, diag) = st.hidpp.set_rgb_mode(mode, ((rgb >> 16) & 0xFF) as u8, ((rgb >> 8) & 0xFF) as u8, (rgb & 0xFF) as u8);
+                st.toast_msg = Some(diag);
                 push_state_to_webview(&mut st);
             }
             _ => {}
@@ -1300,8 +1557,9 @@ fn on_env_created(hr_ptr: *mut c_void, env_ptr: *mut c_void) -> HResult {
 }
 
 fn destroy_webview_host_detached() {
-    let (view, has_tok, tok, ctrl, env) = APP.with(|cell| {
+    let (hwnd, view, has_tok, tok, ctrl, env) = APP.with(|cell| {
         let mut st = cell.borrow_mut();
+        let h = st.hwnd;
         let v = st.wv2_view;
         let ht = st.has_msg_token;
         let tk = st.msg_token;
@@ -1312,9 +1570,12 @@ fn destroy_webview_host_detached() {
         st.wv2_ctrl = null_mut();
         st.wv2_env = null_mut();
         st.wv2_creating = false;
-        (v, ht, tk, c, e)
+        (h, v, ht, tk, c, e)
     });
     unsafe {
+        if !hwnd.is_null() {
+            KillTimer(hwnd, TIMER_HID_FAST);
+        }
         if !view.is_null() {
             if has_tok {
                 ((*(*view)).remove_web_message_received)(view, tok);
@@ -1364,6 +1625,9 @@ fn create_webview_host_detached() {
     });
 
     let Some((hwnd, create_fn)) = setup else { return; };
+    unsafe {
+        SetTimer(hwnd, TIMER_HID_FAST, 350, null());
+    }
     let base_udf = env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| env::temp_dir());
     let udf = base_udf.join("MouseBatteryControl_v3_WebView2");
     let _ = fs::create_dir_all(&udf);
@@ -1434,7 +1698,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
             let txt = if hr < 0 {
                 format!("WebView2 initialization failed (HRESULT 0x{:08X}).", hr as u32)
             } else {
-                "Loading Mouse Battery & Control v3.0.0...".to_string()
+                format!("Loading Mouse Battery & Control v{}...", APP_VERSION)
             };
             let w = to_wide(&txt);
             DrawTextW(hdc, w.as_ptr(), -1, &mut rc, 0x01 | 0x04 | 0x10);
@@ -1459,8 +1723,34 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                     if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
                         push_state_to_webview(&mut st);
                     }
+                } else if wp == TIMER_HID_FAST {
+                    if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() && st.hid_snap.connected {
+                        if let Some((dpi_opt, prof_opt)) = st.hidpp.poll_fast_state() {
+                            let mut changed = false;
+                            if let Some(d) = dpi_opt {
+                                if st.hid_snap.dpi != Some(d) {
+                                    st.hid_snap.dpi = Some(d);
+                                    changed = true;
+                                }
+                            }
+                            if let Some(p) = prof_opt {
+                                if st.hid_snap.onboard_profile != Some(p) {
+                                    st.hid_snap.onboard_profile = Some(p);
+                                    changed = true;
+                                }
+                            }
+                            if changed {
+                                push_state_to_webview(&mut st);
+                            }
+                        }
+                    }
                 } else if wp == TIMER_POLL {
                     refresh_battery_and_eval(&mut st, true, true);
+                    let now_s = monitor::now_epoch_secs();
+                    if now_s - st.last_bg_update_check_s >= 21600.0 {
+                        st.last_bg_update_check_s = now_s;
+                        spawn_background_update_check(hwnd, st.cfg.update_source.clone(), 0);
+                    }
                     if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
                         push_state_to_webview(&mut st);
                     }
@@ -1481,6 +1771,26 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                 }
             } else if ev == WM_RBUTTONUP {
                 show_tray_context_menu(hwnd);
+            }
+            0
+        }
+        WM_APP_SHOW => {
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+            create_webview_host_detached();
+            0
+        }
+        WM_APP_UPDATE_READY => {
+            let ready = BG_UPDATE_RESULT.lock().ok().and_then(|mut g| g.take());
+            if let Some(res) = ready {
+                APP.with(|cell| {
+                    let mut st = cell.borrow_mut();
+                    st.update_status = res.message.clone();
+                    st.pending_update = Some(res);
+                    if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
+                        push_state_to_webview(&mut st);
+                    }
+                });
             }
             0
         }
@@ -1539,6 +1849,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
 fn main() {
     let start_instant = Instant::now();
     let smoke_test = env::args().any(|a| a == "--smoke-test");
+    cleanup_old_update_artifacts();
 
     unsafe {
         CoInitializeEx(null_mut(), 2);
@@ -1550,6 +1861,18 @@ fn main() {
                 let set_dpi: unsafe extern "system" fn(Handle) -> i32 = std::mem::transmute(p_dpi);
                 set_dpi((-4isize) as Handle);
             }
+        }
+    }
+
+    let cls_w = to_wide("MBC_v3_RustWebView2_Wnd");
+    if !smoke_test {
+        let existing = unsafe { FindWindowW(cls_w.as_ptr(), null()) };
+        if !existing.is_null() {
+            unsafe {
+                PostMessageW(existing, WM_APP_SHOW, 0, 0);
+                CoUninitialize();
+            }
+            return;
         }
     }
 
@@ -1567,7 +1890,6 @@ fn main() {
 
     let hwnd = unsafe {
         let hinst = GetModuleHandleW(null());
-        let cls = to_wide("MBC_v3_RustWebView2_Wnd");
         let app_ico = LoadIconW(hinst, 1usize as *const u16);
         let icon = if app_ico.is_null() { LoadIconW(null_mut(), 32512usize as *const u16) } else { app_ico };
         let wc = WndClassExW {
@@ -1577,7 +1899,7 @@ fn main() {
             h_icon: icon,
             h_icon_sm: icon,
             h_cursor: LoadCursorW(null_mut(), 32512usize as *const u16),
-            lpsz_class_name: cls.as_ptr(),
+            lpsz_class_name: cls_w.as_ptr(),
             ..zeroed()
         };
         RegisterClassExW(&wc);
@@ -1600,17 +1922,22 @@ fn main() {
             bottom: MulDiv(820, dpi, 96),
         };
         AdjustWindowRectEx(&mut wr, style, 0, 0);
+        let win_w = wr.right - wr.left;
+        let win_h = wr.bottom - wr.top;
+        let (wl, wt, wr_x, wb) = get_primary_work_area();
+        let cx = wl + ((wr_x - wl) - win_w).max(0) / 2;
+        let cy = wt + ((wb - wt) - win_h).max(0) / 2;
 
-        let title = to_wide("Mouse Battery & Control v3.0.0");
+        let title = to_wide(&format!("Mouse Battery & Control v{}", APP_VERSION));
         CreateWindowExW(
             0,
-            cls.as_ptr(),
+            cls_w.as_ptr(),
             title.as_ptr(),
             style,
-            if smoke_test { 5000 } else { CW_USEDEFAULT },
-            if smoke_test { 5000 } else { CW_USEDEFAULT },
-            wr.right - wr.left,
-            wr.bottom - wr.top,
+            if smoke_test { 5000 } else { cx },
+            if smoke_test { 5000 } else { cy },
+            win_w,
+            win_h,
             null_mut(),
             null_mut(),
             hinst,
@@ -1654,12 +1981,22 @@ fn main() {
         });
         unsafe { DestroyWindow(hwnd); }
     } else {
-        unsafe {
-            ShowWindow(hwnd, SW_SHOWNORMAL);
-            UpdateWindow(hwnd);
+        let quiet_start = APP.with(|cell| cell.borrow().cfg.start_minimized)
+            || env::args().any(|a| a == "--minimized" || a == "--tray");
+        if !quiet_start {
+            unsafe {
+                ShowWindow(hwnd, SW_SHOWNORMAL);
+                UpdateWindow(hwnd);
+            }
+            create_webview_host_detached();
         }
-        create_webview_host_detached();
-        APP.with(|cell| reset_poll_timer(&cell.borrow()));
+        let bg_src = APP.with(|cell| {
+            let mut st = cell.borrow_mut();
+            reset_poll_timer(&st);
+            st.last_bg_update_check_s = monitor::now_epoch_secs();
+            st.cfg.update_source.clone()
+        });
+        spawn_background_update_check(hwnd, bg_src, 3);
         unsafe {
             SetTimer(hwnd, TIMER_TICK_1S, 1000, null());
             let mut msg: Msg = zeroed();
@@ -1744,5 +2081,81 @@ mod tests {
     fn version_ordering() {
         assert!(updater::parse_version("v3.0.1") > updater::parse_version("3.0.0"));
         assert_eq!(updater::parse_version("3.0.0"), updater::parse_version("v3.0.0"));
+    }
+
+    #[test]
+    fn tab_migration_and_matrix_easter_egg_flag() {
+        let base = AppConfig::default();
+        assert!(!base.matrix_unlocked);
+        let migrated = config::normalize_tab_order(&[
+            "Dashboard".into(),
+            "Sync & Backup".into(),
+            "Notifications".into(),
+        ]);
+        assert_eq!(migrated, vec!["Dashboard", "Settings", "Notifications", "Mouse Control"]);
+
+        let mat = parse_json("{\"theme\":\"Matrix\"}").unwrap();
+        let parsed = validate_config(&mat, &base, false).unwrap();
+        assert!(parsed.matrix_unlocked);
+    }
+
+    #[test]
+    fn updater_sha256_url_and_atomic_swap() {
+        assert_eq!(
+            updater::sha256_hex(b"abc").as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        assert_eq!(
+            updater::split_https_url("https://github.com/Aleksa75/mouse-battery-control/releases/latest"),
+            Some(("github.com".into(), "/Aleksa75/mouse-battery-control/releases/latest".into()))
+        );
+        assert!(updater::split_https_url("http://insecure.example/x").is_none());
+
+        let sums = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  other.exe\n\
+                    4a5fb97e74ec162e31cb73701bd85128034a828f96d6790d3bbea39ecd5778cc *MouseBatteryControl.exe\n";
+        assert_eq!(
+            updater::parse_sha256_from_sums(sums, "MouseBatteryControl.exe").as_deref(),
+            Some("4a5fb97e74ec162e31cb73701bd85128034a828f96d6790d3bbea39ecd5778cc")
+        );
+
+        let cur = env::temp_dir().join("mbc_swap_test.exe");
+        let stg = env::temp_dir().join("mbc_swap_test.new.exe");
+        fs::write(&cur, b"old-binary").unwrap();
+        fs::write(&stg, b"new-binary").unwrap();
+        let old = updater::swap_exe_files(&cur, &stg).expect("swap");
+        assert_eq!(fs::read(&cur).unwrap(), b"new-binary");
+        assert_eq!(fs::read(&old).unwrap(), b"old-binary");
+        assert!(!stg.exists());
+        let _ = fs::remove_file(&cur);
+        let _ = fs::remove_file(&old);
+    }
+
+    #[test]
+    fn history_downsampler_preserves_30_days_and_quiet_start_default() {
+        assert!(AppConfig::default().start_minimized);
+
+        let base_ts = 1_790_000_000.0_f64;
+        let total = 30 * 24 * 12; // 8,640 5-minute samples across 30 days
+        let mut records = Vec::with_capacity(total);
+        for i in 0..total {
+            let pct = 100.0 - ((i % 100) as f64);
+            records.push(HistoryRec {
+                ts: String::new(),
+                ts_sec: base_ts + (i as f64) * 300.0,
+                device: "g502x-plus".into(),
+                pct,
+                charging: false,
+                rate_hz: Some(1000),
+                active_s: None,
+            });
+        }
+        let refs: Vec<&HistoryRec> = records.iter().collect();
+        let ds = downsample_history_for_ui(&refs);
+        assert!(ds.len() <= 1200);
+        assert_eq!(ds.first().unwrap().ts_sec, records.first().unwrap().ts_sec);
+        assert_eq!(ds.last().unwrap().ts_sec, records.last().unwrap().ts_sec);
+        let cutoff_24h = records.last().unwrap().ts_sec - 86400.0;
+        let recent_cnt = ds.iter().filter(|h| h.ts_sec >= cutoff_24h).count();
+        assert!(recent_cnt >= 280);
     }
 }
