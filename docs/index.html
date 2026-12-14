@@ -669,7 +669,7 @@
       <div class="brand">
         <img src="assets/app_icon.png" alt="Mouse Battery & Control icon" />
         <span data-i18n="brand_name">Mouse Battery &amp; Control</span>
-        <span class="ver-pill">v3.0.2</span>
+        <span class="ver-pill">v3.0.3</span>
       </div>
       <nav class="nav-links" aria-label="Primary navigation">
         <a href="#features" data-i18n="nav_features">Features</a>
@@ -696,13 +696,13 @@
           </p>
           <div class="cta-row">
             <a id="download-btn" class="btn-primary" href="https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe" download="MouseBatteryControl.exe">
-              <span data-i18n="hero_download">Download from GitHub (v3.0.2)</span>
+              <span data-i18n="hero_download">Download from GitHub (v3.0.3)</span>
             </a>
             <a class="btn-secondary" href="#install" data-i18n="hero_how">How to Install</a>
           </div>
           <div class="trust-row">
             <span class="trust-chip" data-i18n="chip_win">Windows 10 / 11 (64-bit)</span>
-            <span class="trust-chip" data-i18n="chip_size">590 KB single .exe</span>
+            <span class="trust-chip" data-i18n="chip_size">624 KB single .exe</span>
             <span class="trust-chip" data-i18n="chip_noacct">No account needed</span>
             <span class="trust-chip" data-i18n="chip_local">100% local &amp; ~2.5 MB RAM</span>
           </div>
@@ -804,13 +804,13 @@
           <article class="card">
             <div class="card-icon" aria-hidden="true">🎨</div>
             <h3 data-i18n="f5_title">Themes &amp; Complementary Accents</h3>
-            <p data-i18n="f5_desc">Choose Dark, Light, Matrix, or System themes with Windows accent &amp; complementary accent color pairing, drag-to-reorder tabs, and EN / RU languages.</p>
+            <p data-i18n="f5_desc">Choose Dark, Light, or System themes (+ hidden Matrix easter egg) with Windows accent &amp; complementary accent color pairing, drag-to-reorder tabs, and EN / RU languages.</p>
           </article>
 
           <article class="card">
             <div class="card-icon" aria-hidden="true">⚡</div>
             <h3 data-i18n="f6_title">Zero Bloat, Atomic Backup &amp; Diagnostics</h3>
-            <p data-i18n="f6_desc">Single 590 KB standalone Rust EXE with no runtime folder, atomic JSON preference export/import, live RAM &amp; idle-time diagnostics, and opt-in online mouse icons.</p>
+            <p data-i18n="f6_desc">Single 624 KB standalone Rust EXE with no runtime folder, atomic JSON preference export/import, live RAM &amp; idle-time diagnostics, and custom local mouse icons.</p>
           </article>
         </div>
       </div>
@@ -820,16 +820,16 @@
       <div class="container">
         <div class="section-head">
           <h2 data-i18n="inst_title">How to Get It &amp; Set It Up</h2>
-          <p data-i18n="inst_sub">Takes 15 seconds — just one 590 KB executable, no installer or ZIP extraction needed.</p>
+          <p data-i18n="inst_sub">Takes 15 seconds — just one 624 KB executable, no installer or ZIP extraction needed.</p>
         </div>
 
         <div class="steps-grid">
           <div class="step-card">
             <span class="step-num" data-i18n="s1_num">Step 1</span>
             <h3 data-i18n="s1_title">Download from GitHub Releases</h3>
-            <p data-i18n="s1_desc">Click <strong>Download from GitHub</strong> above (or open the <a href="https://github.com/Aleksa75/mouse-battery-control/releases/latest" target="_blank" rel="noopener">latest release page</a>) to save <code>MouseBatteryControl.exe</code> (590 KB). Verify SHA-256 checksum:</p>
+            <p data-i18n="s1_desc">Click <strong>Download from GitHub</strong> above (or open the <a href="https://github.com/Aleksa75/mouse-battery-control/releases/latest" target="_blank" rel="noopener">latest release page</a>) to save <code>MouseBatteryControl.exe</code> (624 KB). Verify SHA-256 checksum:</p>
             <div class="sha-box">
-              <span id="sha-value" class="sha-text">18148b93b128e6c8755ee2805c73a644da0e4c25234f8ab4fb30b2e8d4c173a3</span>
+              <span id="sha-value" class="sha-text">55a04a8b366618812b18469ba08a77163b419b012b7dd7d018d0d259954874ea</span>
               <button id="copy-sha-btn" class="copy-btn" type="button" data-i18n="copy_btn">Copy</button>
             </div>
           </div>
@@ -837,7 +837,7 @@
           <div class="step-card">
             <span class="step-num" data-i18n="s2_num">Step 2</span>
             <h3 data-i18n="s2_title">Place in a Permanent Folder</h3>
-            <p data-i18n="s2_desc">Move <code>MouseBatteryControl.exe</code> into a dedicated folder such as <code>Documents\MouseBatteryControl</code>. No ZIP extraction, extra runtime folder, or installer is required.</p>
+            <p data-i18n="s2_desc">Move <code>MouseBatteryControl.exe</code> into a folder you want to keep (such as <code>Documents\MouseBatteryControl</code>). Your settings and battery history are stored safely in <code>%LOCALAPPDATA%\MouseBatteryControl</code>, so even cleaning up <code>Downloads</code> won't erase them.</p>
           </div>
 
           <div class="step-card">
@@ -849,7 +849,7 @@
           <div class="step-card">
             <span class="step-num" data-i18n="s4_num">Step 4</span>
             <h3 data-i18n="s4_title">Auto-Start at Login (Optional)</h3>
-            <p data-i18n="s4_desc">Open the <strong>Notifications</strong> tab and toggle <strong>Start with Windows</strong> on so it quietly monitors your mouse every time you turn on your PC.</p>
+            <p data-i18n="s4_desc">Open the <strong>Settings</strong> tab and toggle <strong>Start Automatically with Windows</strong> on so it quietly monitors your mouse every time you turn on your PC.</p>
           </div>
         </div>
 
@@ -879,7 +879,7 @@
 
           <details>
             <summary data-i18n="q3_t">Is any data sent anywhere?</summary>
-            <p data-i18n="q3_a">Never by default. Configuration and battery history stay 100% locally inside your app folder as atomic JSON/JSONL files (`config.json`, `history.jsonl`). Online mouse icon lookups and GitHub update checks only run if enabled or triggered.</p>
+            <p data-i18n="q3_a">Never by default. Configuration, custom icons, and battery history stay 100% locally in <code>%LOCALAPPDATA%\MouseBatteryControl</code> (`config.json`, `history.jsonl`) — safe even if you clean `Downloads`. GitHub update checks only verify releases when checked.</p>
           </details>
 
           <details>
@@ -894,15 +894,15 @@
   <footer>
     <div class="container">
       <div class="footer-row">
-        <span data-i18n="foot_left">Mouse Battery &amp; Control v3.0.2 — Built for Windows 10 &amp; 11</span>
+        <span data-i18n="foot_left">Mouse Battery &amp; Control v3.0.3 — Built for Windows 10 &amp; 11</span>
         <span data-i18n="foot_links"><a href="https://github.com/Aleksa75/mouse-battery-control" target="_blank" rel="noopener">GitHub Repo</a> &bull; <a href="https://github.com/Aleksa75/mouse-battery-control/releases/latest" target="_blank" rel="noopener">Latest Release</a></span>
       </div>
       <details>
         <summary data-i18n="share_title">Sharing this app with friends or family?</summary>
         <ul>
           <li data-i18n="share_1"><strong>Share this page:</strong> Send anyone <code>https://aleksa75.github.io/mouse-battery-control/</code> so they can read what the app does and download straight from GitHub Releases.</li>
-          <li data-i18n="share_2"><strong>Direct EXE link:</strong> Or share <code>https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe</code> to download the 590 KB standalone Windows app directly.</li>
-          <li data-i18n="share_3"><strong>Automatic one-click updates:</strong> v3.0.2 checks GitHub Releases automatically and installs updates in-place with SHA-256 verification and Edge WebView2 built into Windows 10/11.</li>
+          <li data-i18n="share_2"><strong>Direct EXE link:</strong> Or share <code>https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe</code> to download the 624 KB standalone Windows app directly.</li>
+          <li data-i18n="share_3"><strong>Automatic one-click updates:</strong> v3.0.3 checks GitHub Releases automatically and installs updates in-place with SHA-256 verification and Edge WebView2 built into Windows 10/11.</li>
         </ul>
       </details>
     </div>
@@ -911,8 +911,8 @@
   <script>
     // Hosting note: when hosting this page online, replace DOWNLOAD_URL with your public link to MouseBatteryControl.exe
     const DOWNLOAD_URL = "https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe";
-    const APP_VERSION = "v3.0.2";
-    const EXE_SHA256 = "18148b93b128e6c8755ee2805c73a644da0e4c25234f8ab4fb30b2e8d4c173a3";
+    const APP_VERSION = "v3.0.3";
+    const EXE_SHA256 = "55a04a8b366618812b18469ba08a77163b419b012b7dd7d018d0d259954874ea";
 
     const STRINGS = {
       en: {
@@ -929,7 +929,7 @@
         hero_download: `Download from GitHub (${APP_VERSION})`,
         hero_how: "How to Install",
         chip_win: "Windows 10 / 11 (64-bit)",
-        chip_size: "590 KB single .exe",
+        chip_size: "624 KB single .exe",
         chip_noacct: "No account needed",
         chip_local: "100% local & ~2.5 MB RAM",
         mock_calibrated: "Calibrated",
@@ -950,25 +950,25 @@
         f4_title: "Mouse & Logitech Controls",
         f4_desc: "Adjust Windows pointer speed, scroll speed, button swap, and auto game acceleration — plus live DPI, polling rate, LIGHTSYNC RGB, and onboard profiles for Logitech HID++ 2.0 mice.",
         f5_title: "Themes & Complementary Accents",
-        f5_desc: "Choose Dark, Light, Matrix, or System themes with Windows accent & complementary accent color pairing, drag-to-reorder tabs, and EN / RU languages.",
+        f5_desc: "Choose Dark, Light, or System themes (+ hidden Matrix easter egg) with Windows accent & complementary accent color pairing, drag-to-reorder tabs, and EN / RU languages.",
         f6_title: "Zero Bloat, Atomic Backup & Diagnostics",
-        f6_desc: "Single 590 KB standalone Rust EXE with no runtime folder, atomic JSON preference export/import, live RAM & idle-time diagnostics, and opt-in online mouse icons.",
+        f6_desc: "Single 624 KB standalone Rust EXE with no runtime folder, atomic JSON preference export/import, live RAM & idle-time diagnostics, and custom local mouse icons.",
         inst_title: "How to Get It & Set It Up",
-        inst_sub: "Takes 15 seconds — just one 590 KB executable, no installer or ZIP extraction needed.",
+        inst_sub: "Takes 15 seconds — just one 624 KB executable, no installer or ZIP extraction needed.",
         s1_num: "Step 1",
         s1_title: "Download from GitHub Releases",
-        s1_desc: 'Click <strong>Download from GitHub</strong> above (or open the <a href="https://github.com/Aleksa75/mouse-battery-control/releases/latest" target="_blank" rel="noopener">latest release page</a>) to save <code>MouseBatteryControl.exe</code> (590 KB). Verify SHA-256 checksum:',
+        s1_desc: 'Click <strong>Download from GitHub</strong> above (or open the <a href="https://github.com/Aleksa75/mouse-battery-control/releases/latest" target="_blank" rel="noopener">latest release page</a>) to save <code>MouseBatteryControl.exe</code> (624 KB). Verify SHA-256 checksum:',
         copy_btn: "Copy",
         copied_btn: "Copied!",
         s2_num: "Step 2",
         s2_title: "Place in a Permanent Folder",
-        s2_desc: "Move <code>MouseBatteryControl.exe</code> into a dedicated folder such as <code>Documents\\MouseBatteryControl</code>. No ZIP extraction, extra runtime folder, or installer is required.",
+        s2_desc: "Move <code>MouseBatteryControl.exe</code> into a folder you want to keep (such as <code>Documents\\MouseBatteryControl</code>). Your settings and battery history are stored safely in <code>%LOCALAPPDATA%\\MouseBatteryControl</code>, so even cleaning up <code>Downloads</code> won't erase them.",
         s3_num: "Step 3",
         s3_title: "Run MouseBatteryControl.exe",
         s3_desc: "Double-click <code>MouseBatteryControl.exe</code>. It starts quietly in your system tray with a live battery badge (~2.5 MB RAM); click the tray icon anytime to open the centered dashboard.",
         s4_num: "Step 4",
         s4_title: "Auto-Start at Login (Optional)",
-        s4_desc: "Open the <strong>Notifications</strong> tab and toggle <strong>Start with Windows</strong> on so it quietly monitors your mouse every time you turn on your PC.",
+        s4_desc: "Open the <strong>Settings</strong> tab and toggle <strong>Start Automatically with Windows</strong> on so it quietly monitors your mouse every time you turn on your PC.",
         ss_title: "First launch on Windows? Don't worry if SmartScreen pops up:",
         ss_desc: "Because this is a free personal utility without a paid Microsoft developer certificate, Windows may show <em>“Windows protected your PC”</em> the first time you open it. After checking the SHA-256 above matches your download from GitHub, click <strong>More info</strong> → <strong>Run anyway</strong>.",
         faq_title: "Frequently Asked Questions",
@@ -977,15 +977,15 @@
         q2_t: "Does it slow down my PC or hurt gaming performance?",
         q2_a: "No. Written in native Rust with lazy WebView2 unloading, closing the window tears down the browser renderer completely so the tray host sits around ~2.5 MB private RAM with negligible CPU use.",
         q3_t: "Is any data sent anywhere?",
-        q3_a: "Never by default. Configuration and battery history stay 100% locally inside your app folder as atomic JSON/JSONL files (config.json and history.jsonl). Online mouse icon lookups are opt-in (off by default).",
+        q3_a: "Never by default. Configuration, custom icons, and battery history stay 100% locally in <code>%LOCALAPPDATA%\\MouseBatteryControl</code> (config.json and history.jsonl) — safe even if you clean Downloads. GitHub update checks only verify releases when checked.",
         q4_t: "How do updates work?",
         q4_a: 'Automatic background checks against <a href="https://github.com/Aleksa75/mouse-battery-control/releases" target="_blank" rel="noopener">GitHub Releases</a> notify you in-app when a new release is posted — click <strong>Install Update</strong> in <strong>Settings</strong> to verify the SHA-256 digest and restart automatically.',
         foot_left: `Mouse Battery & Control ${APP_VERSION} — Built for Windows 10 & 11`,
         foot_links: '<a href="https://github.com/Aleksa75/mouse-battery-control" target="_blank" rel="noopener">GitHub Repo</a> • <a href="https://github.com/Aleksa75/mouse-battery-control/releases/latest" target="_blank" rel="noopener">Latest Release</a>',
         share_title: "Sharing this app with friends or family?",
         share_1: "<strong>Share this page:</strong> Send anyone <code>https://aleksa75.github.io/mouse-battery-control/</code> so they can read what the app does and download straight from GitHub Releases.",
-        share_2: "<strong>Direct EXE link:</strong> Or share <code>https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe</code> to download the 590 KB standalone Windows app directly.",
-        share_3: "<strong>Automatic one-click updates:</strong> v3.0.2 checks GitHub Releases automatically and installs updates in-place with SHA-256 verification and Edge WebView2 built into Windows 10/11.",
+        share_2: "<strong>Direct EXE link:</strong> Or share <code>https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe</code> to download the 624 KB standalone Windows app directly.",
+        share_3: "<strong>Automatic one-click updates:</strong> v3.0.3 checks GitHub Releases automatically and installs updates in-place with SHA-256 verification and Edge WebView2 built into Windows 10/11.",
       },
       ru: {
         brand_name: "Mouse Battery & Control",
@@ -1001,7 +1001,7 @@
         hero_download: `Скачать с GitHub (${APP_VERSION})`,
         hero_how: "Как установить",
         chip_win: "Windows 10 / 11 (64-bit)",
-        chip_size: "590 КБ один .exe",
+        chip_size: "624 КБ один .exe",
         chip_noacct: "Без регистрации",
         chip_local: "Локально и ~2.5 МБ ОЗУ",
         mock_calibrated: "Откалибровано",
@@ -1022,25 +1022,25 @@
         f4_title: "Управление мышью и Logitech",
         f4_desc: "Скорость курсора, прокрутка, инверсия кнопок и авто-ускорение для игр на любой мыши — плюс DPI, частота опроса, LIGHTSYNC RGB и профили памяти для Logitech HID++ 2.0.",
         f5_title: "Темы и комплементарные акценты",
-        f5_desc: "Темы Тёмная, Светлая, Matrix и Система, подбор акцента Windows и комплементарного цвета, перетаскивание вкладок и переключение EN / RU.",
+        f5_desc: "Темы Тёмная, Светлая и Система (+ скрытая пасхалка Matrix), подбор акцента Windows и комплементарного цвета, перетаскивание вкладок и переключение EN / RU.",
         f6_title: "Без лишнего веса, бэкап и диагностика",
-        f6_desc: "Один файл 590 КБ на Rust без папок и рантаймов, атомарный экспорт/импорт настроек в JSON, живая диагностика ОЗУ и времени простоя.",
+        f6_desc: "Один файл 624 КБ на Rust без папок и рантаймов, атомарный экспорт/импорт настроек в JSON, живая диагностика ОЗУ и времени простоя.",
         inst_title: "Как скачать и установить",
-        inst_sub: "Займёт 15 секунд — один файл 590 КБ без установщиков и распаковки архивов.",
+        inst_sub: "Займёт 15 секунд — один файл 624 КБ без установщиков и распаковки архивов.",
         s1_num: "Шаг 1",
         s1_title: "Скачайте с GitHub Releases",
-        s1_desc: 'Нажмите <strong>Скачать с GitHub</strong> выше (или откройте <a href="https://github.com/Aleksa75/mouse-battery-control/releases/latest" target="_blank" rel="noopener">страницу последнего релиза</a>), чтобы сохранить <code>MouseBatteryControl.exe</code> (590 КБ). Сверьте SHA-256:',
+        s1_desc: 'Нажмите <strong>Скачать с GitHub</strong> выше (или откройте <a href="https://github.com/Aleksa75/mouse-battery-control/releases/latest" target="_blank" rel="noopener">страницу последнего релиза</a>), чтобы сохранить <code>MouseBatteryControl.exe</code> (624 КБ). Сверьте SHA-256:',
         copy_btn: "Копировать",
         copied_btn: "Скопировано!",
         s2_num: "Шаг 2",
         s2_title: "Поместите в постоянную папку",
-        s2_desc: "Перенесите <code>MouseBatteryControl.exe</code> в удобную папку (например, <code>Documents\\MouseBatteryControl</code>). Распаковка архива и дополнительные библиотеки не нужны.",
+        s2_desc: "Перенесите <code>MouseBatteryControl.exe</code> в постоянную папку (например, <code>Documents\\MouseBatteryControl</code>). Настройки и история заряда надёжно хранятся в <code>%LOCALAPPDATA%\\MouseBatteryControl</code> и не пропадут даже при очистке <code>Downloads</code>.",
         s3_num: "Шаг 3",
         s3_title: "Запустите MouseBatteryControl.exe",
         s3_desc: "Дважды кликните <code>MouseBatteryControl.exe</code> — значок с зарядом сразу появится в трее (~2.5 МБ ОЗУ), а окно откроется по центру экрана по клику на значок.",
         s4_num: "Шаг 4",
         s4_title: "Автозапуск с Windows (по желанию)",
-        s4_desc: "Во вкладке <strong>Уведомления</strong> включите <strong>Запускать с Windows</strong>, чтобы программа сама стартовала при включении ПК.",
+        s4_desc: "Во вкладке <strong>Настройки</strong> включите <strong>Запускать с Windows</strong>, чтобы программа сама стартовала при включении ПК.",
         ss_title: "Запускаете впервые? Не пугайтесь окна Windows SmartScreen:",
         ss_desc: "Поскольку это бесплатная личная утилита без платного сертификата Microsoft, Windows при первом запуске может показать <em>«Система Windows защитила ваш компьютер»</em>. Убедитесь, что SHA-256 совпадает с суммой выше и файл скачан с GitHub, затем нажмите <strong>Подробнее</strong> → <strong>Выполнить в любом случае</strong>.",
         faq_title: "Частые вопросы",
@@ -1049,15 +1049,15 @@
         q2_t: "Она не нагружает ПК и не мешает играм?",
         q2_a: "Нет. Приложение написано на нативном Rust с ленивой выгрузкой WebView2: после закрытия окна браузерный процесс выгружается полностью, а фоновый значок в трее занимает около ~2.5 МБ ОЗУ.",
         q3_t: "Куда-то отправляются мои данные?",
-        q3_a: "Нет. Настройки и история заряда хранятся только локально в вашей папке (config.json и history.jsonl) с атомарной записью. Поиск иконок онлайн отключён по умолчанию.",
+        q3_a: "Нет. Настройки, свои иконки и история заряда хранятся только локально в <code>%LOCALAPPDATA%\\MouseBatteryControl</code> (config.json и history.jsonl) и не потеряются при очистке Downloads.",
         q4_t: "Как обновлять программу?",
         q4_a: 'Автоматическая фоновая проверка <a href="https://github.com/Aleksa75/mouse-battery-control/releases" target="_blank" rel="noopener">GitHub Releases</a> покажет значок обновления в приложении — нажмите <strong>Установить обновление</strong> в разделе <strong>Настройки</strong> для автоматической проверки SHA-256 и перезапуска.',
         foot_left: `Mouse Battery & Control ${APP_VERSION} — Для Windows 10 и 11`,
         foot_links: '<a href="https://github.com/Aleksa75/mouse-battery-control" target="_blank" rel="noopener">Репозиторий GitHub</a> • <a href="https://github.com/Aleksa75/mouse-battery-control/releases/latest" target="_blank" rel="noopener">Последний релиз</a>',
         share_title: "Хотите поделиться программой?",
         share_1: "<strong>Поделитесь этой страницей:</strong> Отправьте ссылку <code>https://aleksa75.github.io/mouse-battery-control/</code>, чтобы человек увидел описание и скачал программу с GitHub Releases.",
-        share_2: "<strong>Прямая ссылка на EXE:</strong> Или отправьте <code>https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe</code> для мгновенного скачивания файла 590 КБ.",
-        share_3: "<strong>Автообновление в один клик:</strong> v3.0.2 автоматически проверяет релизы на GitHub, сверяет SHA-256 и обновляется с перезапуском на базе встроенного в Windows 10/11 Edge WebView2.",
+        share_2: "<strong>Прямая ссылка на EXE:</strong> Или отправьте <code>https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe</code> для мгновенного скачивания файла 624 КБ.",
+        share_3: "<strong>Автообновление в один клик:</strong> v3.0.3 автоматически проверяет релизы на GitHub, сверяет SHA-256 и обновляется с перезапуском на базе встроенного в Windows 10/11 Edge WebView2.",
       },
     };
 

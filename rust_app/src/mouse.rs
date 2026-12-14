@@ -252,8 +252,10 @@ pub fn detect_connection_type(is_charging: bool) -> (String, String) {
                     GetRawInputDeviceInfoW(d.h_device, RIDI_DEVICENAME, null_mut(), &mut sz);
                     if sz > 0 && sz <= 1024 {
                         let mut buf = vec![0u16; sz as usize];
-                        if GetRawInputDeviceInfoW(d.h_device, RIDI_DEVICENAME, buf.as_mut_ptr(), &mut sz) > 0 {
-                            let up = String::from_utf16_lossy(&buf).to_ascii_uppercase();
+                        let rc = GetRawInputDeviceInfoW(d.h_device, RIDI_DEVICENAME, buf.as_mut_ptr(), &mut sz);
+                        if rc != u32::MAX && rc > 0 {
+                            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                            let up = String::from_utf16_lossy(&buf[..len]).to_ascii_uppercase();
                             if up.contains("VID_046D") {
                                 if ["PID_C547", "PID_C548", "PID_C539", "PID_C53F", "PID_C541"]
                                     .iter()
@@ -303,10 +305,22 @@ pub fn get_autostart_enabled() -> bool {
     let mut hk: Handle = null_mut();
     unsafe {
         if RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_READ, &mut hk) == 0 {
-            let mut sz = 0u32;
-            let rc = RegQueryValueExW(hk, val.as_ptr(), null_mut(), null_mut(), null_mut(), &mut sz);
+            let mut buf = [0u16; 1024];
+            let mut rtype = 0u32;
+            let mut sz = (buf.len() * 2) as u32;
+            let rc = RegQueryValueExW(hk, val.as_ptr(), null_mut(), &mut rtype, buf.as_mut_ptr() as *mut u8, &mut sz);
             RegCloseKey(hk);
-            return rc == 0 && sz > 0;
+            if rc == 0 && rtype == REG_SZ && sz >= 2 {
+                let u16_len = (sz as usize / 2).min(buf.len());
+                let raw = String::from_utf16_lossy(&buf[..u16_len]);
+                let clean = raw.trim_end_matches('\0').trim();
+                let exe_part = if let Some(after_q) = clean.strip_prefix('"') {
+                    after_q.split('"').next().unwrap_or("")
+                } else {
+                    clean.split_whitespace().next().unwrap_or("")
+                };
+                return !exe_part.is_empty() && Path::new(exe_part).is_file();
+            }
         }
     }
     false

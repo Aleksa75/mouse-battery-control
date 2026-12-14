@@ -3,9 +3,6 @@ use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 
-use crate::config::exe_dir;
-use crate::mouse::to_wide;
-
 pub type Handle = *mut c_void;
 
 pub const LOGITECH_VID: u16 = 0x046D;
@@ -321,7 +318,7 @@ fn hidpp_request(h: Handle, dev_idx: u8, feat_idx: u8, func_id: u8, params: &[u8
             return None;
         };
         if n >= 4 && (resp[0] == 0x10 || resp[0] == 0x11) && resp[1] == dev_idx {
-            if resp[2] == 0xFF {
+            if resp[2] == 0xFF || resp[2] == 0x8F {
                 return None;
             }
             if resp[2] == feat_idx && (resp[3] & 0x0F) == SW_ID {
@@ -478,6 +475,7 @@ pub struct HidppController {
     onboard_feat: Option<u8>,
     rgb_clusters: u8,
     profile_count: i32,
+    fast_poll_fails: u8,
 }
 
 impl Default for HidppController {
@@ -493,6 +491,7 @@ impl Default for HidppController {
             onboard_feat: None,
             rgb_clusters: 0,
             profile_count: 5,
+            fast_poll_fails: 0,
         }
     }
 }
@@ -546,6 +545,7 @@ impl HidppController {
                                 }
                             }
                         }
+                        self.fast_poll_fails = 0;
                         return true;
                     }
                 }
@@ -575,8 +575,9 @@ impl HidppController {
         if self.handle.is_none() && !self.connect() {
             return HidppSnapshot::default();
         }
+        self.fast_poll_fails = 0;
         let mut snap = HidppSnapshot {
-            connected: true,
+            connected: false,
             profile_count: self.profile_count,
             has_rgb: self.rgb_feat.is_some() || self.perkey_feat.is_some(),
             ..Default::default()
@@ -607,10 +608,18 @@ impl HidppController {
             let slot = ((pr[4] as i32) << 8) | (pr[5] as i32);
             snap.onboard_profile = Some(if (1..=self.profile_count).contains(&slot) { slot } else { 1 });
         }
+        snap.connected = self.handle.is_some()
+            && (!snap.firmware.is_empty()
+                || snap.dpi.is_some()
+                || snap.report_rate_hz.is_some()
+                || snap.onboard_mode.is_some());
         snap
     }
 
     pub fn poll_fast_state(&mut self) -> Option<(Option<i32>, Option<i32>)> {
+        if self.fast_poll_fails >= 3 {
+            return None;
+        }
         let h = self.handle?;
         let dpi = self.dpi_feat.and_then(|df| {
             hidpp_request(h, self.dev_idx, df, 0x02, &[0x00], 35)
@@ -622,6 +631,11 @@ impl HidppController {
                 if (1..=self.profile_count).contains(&slot) { slot } else { 1 }
             })
         });
+        if dpi.is_none() && profile.is_none() {
+            self.fast_poll_fails = self.fast_poll_fails.saturating_add(1);
+            return None;
+        }
+        self.fast_poll_fails = 0;
         Some((dpi, profile))
     }
 
@@ -730,8 +744,6 @@ impl HidppController {
                 }
             }
         }
-        let _ = exe_dir();
-        let _ = to_wide;
         (ok, format!("RGB {} [8071: sw={} ok={}]", api_mode, sw_ok as u8, ok as u8))
     }
 }

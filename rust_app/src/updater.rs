@@ -11,7 +11,7 @@ use crate::config::exe_dir;
 use crate::json::parse_json;
 use crate::mouse::to_wide;
 
-pub const APP_VERSION: &str = "3.0.2";
+pub const APP_VERSION: &str = "3.0.3";
 
 const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
 const WINHTTP_FLAG_SECURE: u32 = 0x00800000;
@@ -31,6 +31,7 @@ extern "system" {
 #[link(name = "winhttp")]
 extern "system" {
     fn WinHttpOpen(ua: *const u16, access_type: u32, proxy: *const u16, bypass: *const u16, flags: u32) -> *mut c_void;
+    fn WinHttpSetTimeouts(internet: *mut c_void, resolve_ms: i32, connect_ms: i32, send_ms: i32, recv_ms: i32) -> i32;
     fn WinHttpConnect(sess: *mut c_void, server: *const u16, port: u16, res: u32) -> *mut c_void;
     fn WinHttpOpenRequest(conn: *mut c_void, verb: *const u16, obj: *const u16, ver: *const u16, ref_p: *const u16, acc: *const *const u16, flags: u32) -> *mut c_void;
     fn WinHttpSendRequest(req: *mut c_void, hdrs: *const u16, hdr_len: u32, opt: *const c_void, opt_len: u32, total: u32, ctx: usize) -> i32;
@@ -146,6 +147,7 @@ fn https_get(host: &str, path: &str, accept: &str, max_bytes: usize) -> Result<V
         if sess.is_null() {
             return Err("WinHttpOpen failed".into());
         }
+        WinHttpSetTimeouts(sess, 10_000, 10_000, 15_000, 20_000);
         let whost = to_wide(host);
         let conn = WinHttpConnect(sess, whost.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0);
         if conn.is_null() {
@@ -180,7 +182,11 @@ fn https_get(host: &str, path: &str, accept: &str, max_bytes: usize) -> Result<V
                     let mut err_msg: Option<String> = None;
                     loop {
                         let mut avail = 0u32;
-                        if WinHttpQueryDataAvailable(req, &mut avail) == 0 || avail == 0 {
+                        if WinHttpQueryDataAvailable(req, &mut avail) == 0 {
+                            err_msg = Some("Connection interrupted while downloading.".into());
+                            break;
+                        }
+                        if avail == 0 {
                             break;
                         }
                         if body.len().saturating_add(avail as usize) > max_bytes {
@@ -493,7 +499,7 @@ pub fn download_and_apply_update(asset_url: &str, expected_sha256: &str) -> Resu
         }
     };
 
-    match Command::new(&current_exe).current_dir(&app_dir).spawn() {
+    match Command::new(&current_exe).arg("--after-update").current_dir(&app_dir).spawn() {
         Ok(_) => Ok("Update installed — restarting...".into()),
         Err(e) => {
             let _ = move_replace(&current_exe, &staged_new);

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::env;
 use std::ffi::{c_void, CStr, CString};
 use std::fs::{self, File};
@@ -6,6 +5,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::ptr::{null, null_mut};
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config::{
@@ -21,11 +21,41 @@ pub const NOMINAL_CELL_VOLTAGE: f64 = 3.8;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+#[repr(C)]
+struct SystemTimeWin {
+    w_year: u16,
+    w_month: u16,
+    w_day_of_week: u16,
+    w_day: u16,
+    w_hour: u16,
+    w_minute: u16,
+    w_second: u16,
+    w_milliseconds: u16,
+}
+
 #[link(name = "kernel32")]
 extern "system" {
     fn LoadLibraryW(name: *const u16) -> *mut c_void;
     fn GetProcAddress(hm: *mut c_void, proc_name: *const u8) -> *const c_void;
     fn FreeLibrary(hm: *mut c_void) -> i32;
+    fn GetLocalTime(st: *mut SystemTimeWin);
+}
+
+pub fn local_hour_fraction() -> f64 {
+    unsafe {
+        let mut st = SystemTimeWin {
+            w_year: 0,
+            w_month: 0,
+            w_day_of_week: 0,
+            w_day: 0,
+            w_hour: 0,
+            w_minute: 0,
+            w_second: 0,
+            w_milliseconds: 0,
+        };
+        GetLocalTime(&mut st);
+        (st.w_hour as f64) + (st.w_minute as f64) / 60.0
+    }
 }
 
 pub fn now_epoch_secs() -> f64 {
@@ -633,7 +663,9 @@ pub fn format_duration(hours: f64) -> String {
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
+    s.replace('\r', " ")
+        .replace('\n', " ")
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
@@ -708,6 +740,18 @@ pub fn evaluate_device(
     live_rate_hz: Option<i32>,
     send_alerts: bool,
 ) -> EvalResult {
+    evaluate_device_at_hour(dev, cfg, history, state, live_rate_hz, send_alerts, local_hour_fraction())
+}
+
+pub fn evaluate_device_at_hour(
+    dev: &DeviceBattery,
+    cfg: &AppConfig,
+    history: &[HistoryRec],
+    state: &mut AlertStateMap,
+    live_rate_hz: Option<i32>,
+    send_alerts: bool,
+    local_hour: f64,
+) -> EvalResult {
     let eff_hz = if let Some(hz) = live_rate_hz {
         Some(parse_report_rate_hz(&hz.to_string()))
     } else if dev.source == "lghub" || dev.source == "hidpp" {
@@ -733,34 +777,55 @@ pub fn evaluate_device(
     }
     recent_sessions.reverse();
 
+    if dev.percentage.is_none() || dev.source == "None" {
+        return EvalResult {
+            hours_left: 0.0,
+            time_left_str: "--".into(),
+            drain_rate,
+            is_learned,
+            sessions_used,
+            total_discharge_pct: total_drop,
+            est_power_mw: None,
+            evening_status: "unknown".into(),
+            reason: None,
+            notified: false,
+            health,
+            recent_sessions,
+        };
+    }
+
     let pct = dev.percentage.unwrap_or(0.0);
     let usable = (pct - cfg.reserve_battery_pct).max(0.0);
     let hours_left = if drain_rate > 0.0 { usable / drain_rate } else { 999.0 };
-    let time_left_str = if dev.percentage.is_some() {
-        format_duration(hours_left)
+    let time_left_str = if dev.is_charging {
+        "Charging".into()
     } else {
-        "Unknown".into()
+        format_duration(hours_left)
     };
 
-    let reason = if dev.percentage.is_some() && !dev.is_charging {
+    let hours_until_evening = (cfg.evening_hour as f64) - local_hour;
+    let wont_last_evening = !dev.is_charging && hours_until_evening > 0.0 && hours_left < hours_until_evening;
+
+    let evening_status = if dev.is_charging {
+        "charging".to_string()
+    } else if wont_last_evening {
+        "wont_last".to_string()
+    } else {
+        "will_last".to_string()
+    };
+
+    let reason = if !dev.is_charging {
         if pct <= cfg.critical_battery_threshold {
             Some("critical".to_string())
         } else if pct <= cfg.low_battery_threshold {
             Some("low".to_string())
+        } else if wont_last_evening {
+            Some("evening".to_string())
         } else {
             None
         }
     } else {
         None
-    };
-
-    // Approximate evening forecast using local UTC offset heuristic or simple hours remaining
-    let evening_status = if dev.is_charging {
-        "charging".to_string()
-    } else if hours_left < 4.0 && reason.is_some() {
-        "wont_last".to_string()
-    } else {
-        "will_last".to_string()
     };
 
     let mut notified = false;
@@ -782,23 +847,27 @@ pub fn evaluate_device(
             if allow {
                 let title = if rsn == "critical" {
                     format!("Critical Mouse Battery: {}%", pct.round() as i32)
+                } else if rsn == "evening" {
+                    format!("Mouse Won't Last Past {:02}:00 ({}%)", cfg.evening_hour, pct.round() as i32)
                 } else {
                     format!("Low Mouse Battery: {}%", pct.round() as i32)
                 };
                 let line1 = format!("{}: ~{} left", dev.display_name, time_left_str);
                 let line2 = format!("Usage rate: {:.1}%/hr ({})", drain_rate, if is_learned { "learned" } else { "est." });
-                if send_windows_toast(&title, &line1, &line2, &cfg.notification_sound) {
-                    notified = true;
-                    let entry = AlertStateEntry {
-                        last_notified_ts: now_s,
-                        last_reason: rsn.clone(),
-                        last_pct: pct,
-                    };
-                    if let Some(pos) = state.iter().position(|(d, _)| d == &dev.device) {
-                        state[pos].1 = entry;
-                    } else {
-                        state.push((dev.device.clone(), entry));
-                    }
+                let sound = cfg.notification_sound.clone();
+                thread::spawn(move || {
+                    let _ = send_windows_toast(&title, &line1, &line2, &sound);
+                });
+                notified = true;
+                let entry = AlertStateEntry {
+                    last_notified_ts: now_s,
+                    last_reason: rsn.clone(),
+                    last_pct: pct,
+                };
+                if let Some(pos) = state.iter().position(|(d, _)| d == &dev.device) {
+                    state[pos].1 = entry;
+                } else {
+                    state.push((dev.device.clone(), entry));
                 }
             }
         }
@@ -809,7 +878,6 @@ pub fn evaluate_device(
         (t, s, r, hz)
     });
 
-    let _ = HashMap::<String, ()>::new();
     EvalResult {
         hours_left,
         time_left_str,

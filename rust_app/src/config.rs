@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::env;
 use std::fs::{self, File};
 use std::io::Write;
@@ -34,16 +35,141 @@ pub fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+pub fn data_dir() -> PathBuf {
+    let ed = exe_dir();
+    if ed.join("portable.txt").is_file() || ed.join(".portable").is_file() {
+        return ed;
+    }
+    if let Ok(base) = env::var("LOCALAPPDATA").or_else(|_| env::var("APPDATA")) {
+        if !base.trim().is_empty() {
+            return PathBuf::from(base).join("MouseBatteryControl");
+        }
+    }
+    ed
+}
+
 pub fn config_path() -> PathBuf {
-    exe_dir().join("config.json")
+    data_dir().join("config.json")
 }
 
 pub fn state_path() -> PathBuf {
-    exe_dir().join("state.json")
+    data_dir().join("state.json")
 }
 
 pub fn history_path() -> PathBuf {
-    exe_dir().join("history.jsonl")
+    data_dir().join("history.jsonl")
+}
+
+pub fn icons_dir() -> PathBuf {
+    data_dir().join("icons")
+}
+
+pub fn migrate_legacy_data_from(legacy_dir: &Path, target_dir: &Path) {
+    let leg_norm = legacy_dir.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+    let tgt_norm = target_dir.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+    if leg_norm.is_empty() || leg_norm == tgt_norm {
+        return;
+    }
+
+    let marker = target_dir.join(".migrated_dirs");
+    let existing_markers = fs::read_to_string(&marker).unwrap_or_default();
+    if existing_markers.lines().any(|l| l.trim().eq_ignore_ascii_case(&leg_norm)) {
+        return;
+    }
+
+    let leg_cfg = legacy_dir.join("config.json");
+    let leg_state = legacy_dir.join("state.json");
+    let leg_hist = legacy_dir.join("history.jsonl");
+    let leg_icons = legacy_dir.join("icons");
+    if !leg_cfg.is_file() && !leg_state.is_file() && !leg_hist.is_file() && !leg_icons.is_dir() {
+        return;
+    }
+
+    if fs::create_dir_all(target_dir).is_err() {
+        return;
+    }
+
+    let tgt_cfg = target_dir.join("config.json");
+    if leg_cfg.is_file() && !tgt_cfg.is_file() {
+        let _ = fs::copy(&leg_cfg, &tgt_cfg);
+    }
+
+    let tgt_state = target_dir.join("state.json");
+    if leg_state.is_file() && !tgt_state.is_file() {
+        let _ = fs::copy(&leg_state, &tgt_state);
+    }
+
+    let tgt_hist = target_dir.join("history.jsonl");
+    if leg_hist.is_file() {
+        if !tgt_hist.is_file() {
+            let _ = fs::copy(&leg_hist, &tgt_hist);
+        } else {
+            let mut seen: HashSet<(String, String)> = HashSet::new();
+            let mut merged: Vec<(String, String)> = Vec::new();
+            for src in [&tgt_hist, &leg_hist] {
+                if let Ok(raw) = fs::read_to_string(src) {
+                    for line in raw.lines() {
+                        let t = line.trim();
+                        if t.is_empty() {
+                            continue;
+                        }
+                        let Ok(v) = parse_json(t) else {
+                            continue;
+                        };
+                        let Some(ts) = v.get("ts").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) else {
+                            continue;
+                        };
+                        let Some(dev) = v.get("device").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) else {
+                            continue;
+                        };
+                        if seen.insert((ts.to_string(), dev.to_string())) {
+                            merged.push((ts.to_string(), t.to_string()));
+                        }
+                    }
+                }
+            }
+            if !merged.is_empty() {
+                merged.sort_by(|a, b| a.0.cmp(&b.0));
+                let mut payload = String::new();
+                for (_, line) in merged {
+                    payload.push_str(&line);
+                    payload.push('\n');
+                }
+                let _ = atomic_write_text(&tgt_hist, &payload);
+            }
+        }
+    }
+
+    if leg_icons.is_dir() {
+        let tgt_icons = target_dir.join("icons");
+        if fs::create_dir_all(&tgt_icons).is_ok() {
+            if let Ok(entries) = fs::read_dir(&leg_icons) {
+                for ent in entries.flatten() {
+                    let src = ent.path();
+                    if src.is_file() {
+                        if let Some(fname) = src.file_name() {
+                            let dst = tgt_icons.join(fname);
+                            if !dst.exists() {
+                                let _ = fs::copy(&src, &dst);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut next_markers = existing_markers.trim_end().to_string();
+    if !next_markers.is_empty() {
+        next_markers.push('\n');
+    }
+    next_markers.push_str(&leg_norm);
+    next_markers.push('\n');
+    let _ = atomic_write_text(&marker, &next_markers);
+}
+
+pub fn migrate_legacy_data_if_needed() {
+    migrate_legacy_data_from(&exe_dir(), &data_dir());
 }
 
 pub fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {

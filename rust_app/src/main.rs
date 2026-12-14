@@ -17,13 +17,15 @@ use std::io::{self, Write};
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use config::{
-    atomic_write_text, exe_dir, load_config, load_state, normalize_tab_order, save_config,
-    save_state, validate_config, AlertStateMap, AppConfig,
+    atomic_write_text, data_dir, exe_dir, icons_dir, load_config, load_state,
+    migrate_legacy_data_if_needed, normalize_tab_order, save_config, save_state, validate_config,
+    AlertStateMap, AppConfig,
 };
 use hidpp::{HidppController, HidppSnapshot};
 use json::{parse_json, JsonVal};
@@ -55,10 +57,12 @@ static UI_HTML: &str = include_str!("ui.html");
 static G502X_PNG: &[u8] = include_bytes!("../../g502x_plus.png");
 static GENERIC_MOUSE_PNG: &[u8] = include_bytes!("../../generic_mouse.png");
 
+const WM_NULL: u32 = 0x0000;
 const WM_DESTROY: u32 = 0x0002;
 const WM_SIZE: u32 = 0x0005;
 const WM_PAINT: u32 = 0x000F;
 const WM_CLOSE: u32 = 0x0010;
+const WM_GETMINMAXINFO: u32 = 0x0024;
 const WM_COMMAND: u32 = 0x0111;
 const WM_TIMER: u32 = 0x0113;
 const WM_LBUTTONUP: u32 = 0x0202;
@@ -66,6 +70,12 @@ const WM_RBUTTONUP: u32 = 0x0205;
 const WM_TRAYICON: u32 = 0x8001;
 const WM_APP_SHOW: u32 = 0x8002;
 const WM_APP_UPDATE_READY: u32 = 0x8003;
+const WM_APP_UPDATE_CHECK_DONE: u32 = 0x8004;
+const WM_APP_UPDATE_APPLY_DONE: u32 = 0x8005;
+const WM_APP_FALLBACK_BALLOON: u32 = 0x8006;
+
+static WM_TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+static WINDOW_DPI: AtomicU32 = AtomicU32::new(96);
 
 const TRAY_ID: u32 = 1;
 const TIMER_TICK_1S: usize = 1;
@@ -125,6 +135,15 @@ struct WndClassExW {
 struct Point {
     x: i32,
     y: i32,
+}
+
+#[repr(C)]
+struct MinMaxInfo {
+    pt_reserved: Point,
+    pt_max_size: Point,
+    pt_max_position: Point,
+    pt_min_track_size: Point,
+    pt_max_track_size: Point,
 }
 
 #[repr(C)]
@@ -282,6 +301,7 @@ extern "system" {
     fn MulDiv(num: i32, mul: i32, div: i32) -> i32;
     fn FindWindowW(cls: *const u16, title: *const u16) -> Hwnd;
     fn PostMessageW(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -> i32;
+    fn RegisterWindowMessageW(str_p: *const u16) -> u32;
 }
 
 #[link(name = "gdi32")]
@@ -341,6 +361,7 @@ struct AppState {
     recent_sessions: Vec<DischargeSession>,
     pending_active_secs: f64,
     last_game_accel_state: Option<bool>,
+    tick_counter: u32,
 
     // Diagnostics & OS state
     pointer_speed: i32,
@@ -388,12 +409,12 @@ impl Default for AppState {
             devices: Vec::new(),
             selected_slug: String::new(),
             active_dev: DeviceBattery {
-                device: "g502x-plus".into(),
-                display_name: "G502 X PLUS".into(),
-                percentage: Some(91.0),
+                device: String::new(),
+                display_name: "No Mouse Detected".into(),
+                percentage: None,
                 is_charging: false,
-                source: "History".into(),
-                connection: "LIGHTSPEED".into(),
+                source: "None".into(),
+                connection: "Not Connected".into(),
                 vendor_id: 0x046D,
                 product_id: 0,
             },
@@ -405,9 +426,9 @@ impl Default for AppState {
             is_learned: false,
             sessions_used: 0,
             total_discharge_pct: 0,
-            time_left_str: "~57h 20m".into(),
-            power_mw: Some(14.0),
-            evening_status: "will_last".into(),
+            time_left_str: "--".into(),
+            power_mw: None,
+            evening_status: "unknown".into(),
             health: BatteryHealth {
                 status: "calibrating".into(),
                 advertised_mah: 500,
@@ -421,6 +442,7 @@ impl Default for AppState {
             recent_sessions: Vec::new(),
             pending_active_secs: 0.0,
             last_game_accel_state: None,
+            tick_counter: 0,
             pointer_speed: 10,
             scroll_lines: 3,
             swap_buttons: false,
@@ -456,6 +478,9 @@ impl Default for AppState {
 }
 
 static BG_UPDATE_RESULT: Mutex<Option<UpdateCheckResult>> = Mutex::new(None);
+static MANUAL_CHECK_RESULT: Mutex<Option<UpdateCheckResult>> = Mutex::new(None);
+static UPDATE_APPLY_RESULT: Mutex<Option<Result<String, String>>> = Mutex::new(None);
+static FALLBACK_BALLOON_DATA: Mutex<Option<(String, String)>> = Mutex::new(None);
 
 fn spawn_background_update_check(hwnd: Hwnd, update_source: Option<String>, delay_secs: u64) {
     let hwnd_val = hwnd as usize;
@@ -491,7 +516,12 @@ fn resolve_theme(cfg: &AppConfig) -> String {
 }
 
 fn tray_badge_hex(st: &AppState) -> &'static str {
-    let pct = st.active_dev.percentage.unwrap_or(0.0);
+    let Some(pct) = st.active_dev.percentage else {
+        return "#64748B";
+    };
+    if st.active_dev.source == "None" {
+        return "#64748B";
+    }
     let light = resolve_theme(&st.cfg) == "Light";
     if pct <= st.cfg.critical_battery_threshold {
         if light { "#B3261E" } else { "#F87171" }
@@ -508,6 +538,13 @@ fn tray_badge_hex(st: &AppState) -> &'static str {
 
 unsafe fn create_numeric_tray_icon(pct: i32, hex_col: &str) -> Handle {
     let rgb = u32::from_str_radix(hex_col.trim_start_matches('#'), 16).unwrap_or(0x22C55E);
+    let (rr, gg, bb) = ((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+    let lum = 0.2126 * (rr as f32) + 0.7152 * (gg as f32) + 0.0722 * (bb as f32);
+    let txt_color: u32 = if lum < 145.0 {
+        255 | (255 << 8) | (255 << 16)
+    } else {
+        11 | (17 << 8) | (32 << 16)
+    };
     let size = 32i32;
     let bmi = BitmapInfo {
         bmi_header: BitmapInfoHeader {
@@ -535,11 +572,10 @@ unsafe fn create_numeric_tray_icon(pct: i32, hex_col: &str) -> Handle {
 
     if !bits.is_null() {
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (size * size) as usize);
-        let (rr, gg, bb) = ((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
         for y in 0..size {
             for x in 0..size {
                 let (dx, dy) = ((x as f32 + 0.5) - 16.0, (y as f32 + 0.5) - 16.0);
-                px[(y * size + x) as usize] = if (dx * dx + dy * dy).sqrt() <= 14.5 {
+                px[(y * size + x) as usize] = if (dx * dx + dy * dy) <= 14.5 * 14.5 {
                     (0xFFu32 << 24) | (rr << 16) | (gg << 8) | bb
                 } else {
                     0
@@ -549,18 +585,32 @@ unsafe fn create_numeric_tray_icon(pct: i32, hex_col: &str) -> Handle {
     }
 
     SetBkMode(hdc_mem, 1);
-    SetTextColor(hdc_mem, 11 | (17 << 8) | (32 << 16));
+    SetTextColor(hdc_mem, txt_color);
     let face = to_wide("Segoe UI");
-    let hf = CreateFontW(-15, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 32, face.as_ptr());
+    let f_h = if pct < 0 || pct >= 100 { -12 } else { -15 };
+    let hf = CreateFontW(f_h, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 32, face.as_ptr());
     let old_font = SelectObject(hdc_mem, hf);
-    let num_w = to_wide(&pct.clamp(0, 100).to_string());
+    let label = if pct < 0 {
+        "--".to_string()
+    } else {
+        pct.clamp(0, 100).to_string()
+    };
+    let num_w = to_wide(&label);
     let mut tr = Rect { left: 0, top: 0, right: size, bottom: size };
     DrawTextW(hdc_mem, num_w.as_ptr(), -1, &mut tr, 0x01 | 0x04 | 0x20);
     if !bits.is_null() {
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (size * size) as usize);
-        for p in px.iter_mut() {
-            if (*p & 0x00FFFFFF) != 0 && (*p >> 24) == 0 {
-                *p |= 0xFF000000;
+        for y in 0..size {
+            for x in 0..size {
+                let (dx, dy) = ((x as f32 + 0.5) - 16.0, (y as f32 + 0.5) - 16.0);
+                let idx = (y * size + x) as usize;
+                if (dx * dx + dy * dy) <= 14.5 * 14.5 {
+                    if (px[idx] >> 24) == 0 {
+                        px[idx] |= 0xFF000000;
+                    }
+                } else {
+                    px[idx] = 0;
+                }
             }
         }
     }
@@ -595,7 +645,10 @@ fn sync_tray_icon(st: &mut AppState, remove_now: bool) {
             return;
         }
 
-        let ipct = st.active_dev.percentage.unwrap_or(0.0).round() as i32;
+        let ipct: i32 = match st.active_dev.percentage {
+            Some(p) if st.active_dev.source != "None" => p.round() as i32,
+            _ => -1,
+        };
         let col = tray_badge_hex(st).to_string();
         if st.tray_icon.is_null() || st.last_tray_pct != ipct || st.last_tray_col != col {
             let next = create_numeric_tray_icon(ipct, &col);
@@ -609,7 +662,16 @@ fn sync_tray_icon(st: &mut AppState, remove_now: bool) {
         nid.u_flags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
         nid.u_callback_message = WM_TRAYICON;
         nid.h_icon = st.tray_icon;
-        let tip = format!("{}: {}% • ~{} left", st.active_dev.display_name, ipct, st.time_left_str);
+        let tip = match st.active_dev.percentage {
+            None => "Mouse Battery & Control • No wireless mouse detected".to_string(),
+            Some(_) if st.active_dev.source == "None" => {
+                "Mouse Battery & Control • No wireless mouse detected".to_string()
+            }
+            Some(_) if st.active_dev.is_charging => {
+                format!("{}: {}% • Charging", st.active_dev.display_name, ipct)
+            }
+            Some(_) => format!("{}: {}% • ~{} left", st.active_dev.display_name, ipct, st.time_left_str),
+        };
         for (i, code) in to_wide(&tip).into_iter().take(128).enumerate() {
             nid.sz_tip[i] = code;
         }
@@ -741,6 +803,17 @@ fn refresh_battery_and_eval(st: &mut AppState, send_alerts: bool, save_history_s
             vendor_id: 0x046D,
             product_id: 0,
         };
+    } else {
+        st.active_dev = DeviceBattery {
+            device: String::new(),
+            display_name: "No Mouse Detected".into(),
+            percentage: None,
+            is_charging: false,
+            source: "None".into(),
+            connection: "Not Connected".into(),
+            vendor_id: 0x046D,
+            product_id: 0,
+        };
     }
 
     if !st.smoke_test {
@@ -810,6 +883,7 @@ fn resolve_mouse_icon_data_url(slug: &str) -> String {
     let norm = normalize_icon_slug(slug);
     let base = exe_dir();
     let candidates = [
+        icons_dir().join(format!("{}.png", norm)),
         base.join("icons").join(format!("{}.png", norm)),
         base.join(format!("{}.png", norm)),
     ];
@@ -919,6 +993,7 @@ fn build_ui_state_json(st: &mut AppState) -> String {
         .iter()
         .map(|s| {
             JsonVal::Obj(vec![
+                ("t1_sec".into(), JsonVal::Num(s.t1_sec)),
                 ("end_label".into(), JsonVal::Str(s.end_label.clone())),
                 ("start_pct".into(), JsonVal::Num(s.start_pct as f64)),
                 ("end_pct".into(), JsonVal::Num(s.end_pct as f64)),
@@ -966,7 +1041,11 @@ fn build_ui_state_json(st: &mut AppState) -> String {
         ("has_rgb".into(), JsonVal::Bool(st.hid_snap.has_rgb)),
     ]);
 
-    let conn_str = detect_connection_type(st.active_dev.is_charging).1;
+    let conn_str = if st.active_dev.percentage.is_none() || st.active_dev.source == "None" {
+        "Not Connected".into()
+    } else {
+        detect_connection_type(st.active_dev.is_charging).1
+    };
     let win_acc = read_windows_accent_hex()
         .map(JsonVal::Str)
         .unwrap_or(JsonVal::Null);
@@ -978,7 +1057,10 @@ fn build_ui_state_json(st: &mut AppState) -> String {
         ("custom_accent_hex".into(), win_acc),
         ("device_name".into(), JsonVal::Str(st.active_dev.display_name.clone())),
         ("device_icon".into(), JsonVal::Str(st.cached_icon_url.clone())),
-        ("battery_pct".into(), JsonVal::Num(st.active_dev.percentage.unwrap_or(0.0))),
+        (
+            "battery_pct".into(),
+            st.active_dev.percentage.map(JsonVal::Num).unwrap_or(JsonVal::Null),
+        ),
         ("charging".into(), JsonVal::Bool(st.active_dev.is_charging)),
         ("source".into(), JsonVal::Str(st.active_dev.source.clone())),
         ("connection".into(), JsonVal::Str(conn_str)),
@@ -1034,6 +1116,26 @@ fn push_state_to_webview(st: &mut AppState) {
     }
 }
 
+fn push_tick_to_webview(st: &AppState) {
+    if st.wv2_view.is_null() {
+        return;
+    }
+    let payload = JsonVal::Obj(vec![
+        ("tick".into(), JsonVal::Bool(true)),
+        ("idle_seconds".into(), JsonVal::Num(st.idle_seconds)),
+        ("ws_kb".into(), JsonVal::Num(st.ws_kb as f64)),
+        ("priv_kb".into(), JsonVal::Num(st.priv_kb as f64)),
+        ("child_count".into(), JsonVal::Num(st.child_count as f64)),
+        ("child_ws_kb".into(), JsonVal::Num(st.child_ws_kb as f64)),
+        ("child_priv_kb".into(), JsonVal::Num(st.child_priv_kb as f64)),
+    ])
+    .to_compact_string();
+    let w = to_wide(&payload);
+    unsafe {
+        ((*(*st.wv2_view)).post_web_message_as_json)(st.wv2_view, w.as_ptr());
+    }
+}
+
 fn reset_poll_timer(st: &AppState) {
     if !st.hwnd.is_null() {
         let ms = (st.cfg.poll_interval_minutes.clamp(1, 1440) as u32) * 60_000;
@@ -1082,7 +1184,7 @@ fn handle_web_message(raw_json: &str) {
                 "png",
             ) {
                 let norm = normalize_icon_slug(&slug);
-                let dest = exe_dir().join("icons").join(format!("{}.png", norm));
+                let dest = icons_dir().join(format!("{}.png", norm));
                 let copied = fs::read(&p)
                     .ok()
                     .filter(|b| !b.is_empty() && b.len() <= 2_000_000)
@@ -1145,19 +1247,23 @@ fn handle_web_message(raw_json: &str) {
         }
         "check_update" => {
             let (hwnd, src) = APP.with(|cell| {
-                let st = cell.borrow();
+                let mut st = cell.borrow_mut();
+                st.update_status = "Checking for updates...".into();
+                push_state_to_webview(&mut st);
                 (st.hwnd, st.cfg.update_source.clone())
             });
-            let res = check_for_update(APP_VERSION, src.as_deref());
-            if res.status == "update_available" && res.asset_url.is_empty() && !res.html_url.is_empty() {
-                open_url(hwnd, &res.html_url);
-            }
-            APP.with(|cell| {
-                let mut st = cell.borrow_mut();
-                st.pending_update = if res.status == "update_available" { Some(res.clone()) } else { None };
-                st.update_status = res.message.clone();
-                st.toast_msg = Some(res.message);
-                push_state_to_webview(&mut st);
+            let hwnd_val = hwnd as usize;
+            thread::spawn(move || {
+                let res = check_for_update(APP_VERSION, src.as_deref());
+                if let Ok(mut guard) = MANUAL_CHECK_RESULT.lock() {
+                    *guard = Some(res);
+                }
+                unsafe {
+                    let target = hwnd_val as Hwnd;
+                    if !target.is_null() && IsWindow(target) != 0 {
+                        PostMessageW(target, WM_APP_UPDATE_CHECK_DONE, 0, 0);
+                    }
+                }
             });
             return;
         }
@@ -1180,29 +1286,24 @@ fn handle_web_message(raw_json: &str) {
                 }
                 return;
             }
-            match download_and_apply_update(&upd.asset_url, &upd.expected_sha256) {
-                Ok(msg) => {
-                    APP.with(|cell| {
-                        let mut st = cell.borrow_mut();
-                        st.update_status = msg.clone();
-                        st.toast_msg = Some(msg);
-                        push_state_to_webview(&mut st);
-                    });
-                    unsafe {
-                        if !hwnd.is_null() {
-                            DestroyWindow(hwnd);
-                        }
+            APP.with(|cell| {
+                let mut st = cell.borrow_mut();
+                st.update_status = "Downloading & verifying update...".into();
+                push_state_to_webview(&mut st);
+            });
+            let hwnd_val = hwnd as usize;
+            thread::spawn(move || {
+                let res = download_and_apply_update(&upd.asset_url, &upd.expected_sha256);
+                if let Ok(mut guard) = UPDATE_APPLY_RESULT.lock() {
+                    *guard = Some(res);
+                }
+                unsafe {
+                    let target = hwnd_val as Hwnd;
+                    if !target.is_null() && IsWindow(target) != 0 {
+                        PostMessageW(target, WM_APP_UPDATE_APPLY_DONE, 0, 0);
                     }
                 }
-                Err(err) => {
-                    APP.with(|cell| {
-                        let mut st = cell.borrow_mut();
-                        st.update_status = err.clone();
-                        st.toast_msg = Some(err);
-                        push_state_to_webview(&mut st);
-                    });
-                }
-            }
+            });
             return;
         }
         "lghub" => {
@@ -1217,26 +1318,46 @@ fn handle_web_message(raw_json: &str) {
         }
         "open_folder" => {
             let hwnd = APP.with(|cell| cell.borrow().hwnd);
-            open_folder(hwnd, &exe_dir());
+            let dir = data_dir();
+            let _ = fs::create_dir_all(&dir);
+            open_folder(hwnd, &dir);
             return;
         }
         "test_toast" => {
-            let (title, l1, l2, sound) = APP.with(|cell| {
-                let st = cell.borrow();
-                let pct = st.active_dev.percentage.unwrap_or(0.0).round() as i32;
-                let title = format!("{} Battery: {}%", st.active_dev.display_name, pct);
-                let l1 = format!("Estimated remaining: ~{}", st.time_left_str);
-                let l2 = format!("Usage rate: {:.1}%/hr • Sound: {}", st.drain_rate, st.cfg.notification_sound);
-                (title, l1, l2, st.cfg.notification_sound.clone())
-            });
-            let sent = send_windows_toast(&title, &l1, &l2, &sound);
-            APP.with(|cell| {
+            let (hwnd, title, l1, l2, sound) = APP.with(|cell| {
                 let mut st = cell.borrow_mut();
-                if !sent {
-                    send_tray_balloon(&mut st, &title, &l1);
-                }
+                let (title, l1, l2) = match st.active_dev.percentage {
+                    Some(p) if st.active_dev.source != "None" => {
+                        let pct = p.round() as i32;
+                        (
+                            format!("{} Battery: {}%", st.active_dev.display_name, pct),
+                            format!("Estimated remaining: ~{}", st.time_left_str),
+                            format!("Usage rate: {:.1}%/hr • Sound: {}", st.drain_rate, st.cfg.notification_sound),
+                        )
+                    }
+                    _ => (
+                        "Mouse Battery & Control".to_string(),
+                        "Notifications are active".to_string(),
+                        format!("Sound: {}", st.cfg.notification_sound),
+                    ),
+                };
                 st.toast_msg = Some("Test notification sent!".into());
                 push_state_to_webview(&mut st);
+                (st.hwnd, title, l1, l2, st.cfg.notification_sound.clone())
+            });
+            let hwnd_val = hwnd as usize;
+            thread::spawn(move || {
+                if !send_windows_toast(&title, &l1, &l2, &sound) {
+                    if let Ok(mut guard) = FALLBACK_BALLOON_DATA.lock() {
+                        *guard = Some((title, l1));
+                    }
+                    unsafe {
+                        let target = hwnd_val as Hwnd;
+                        if !target.is_null() && IsWindow(target) != 0 {
+                            PostMessageW(target, WM_APP_FALLBACK_BALLOON, 0, 0);
+                        }
+                    }
+                }
             });
             return;
         }
@@ -1338,6 +1459,14 @@ fn handle_web_message(raw_json: &str) {
                 }
                 save_config(&st.cfg);
                 push_state_to_webview(&mut st);
+            }
+            "remove_game" => {
+                if let Some(name) = msg.get("name").and_then(|v| v.as_str()) {
+                    st.cfg.auto_games.retain(|g| !g.eq_ignore_ascii_case(name));
+                    save_config(&st.cfg);
+                    st.toast_msg = Some(format!("Removed {} from Auto Game list", name));
+                    push_state_to_webview(&mut st);
+                }
             }
             "set_tab_order" => {
                 if let Some(arr) = msg.get("order").and_then(|v| v.as_arr()) {
@@ -1664,11 +1793,22 @@ unsafe fn show_tray_context_menu(hwnd: Hwnd) {
     AppendMenuW(menu, MF_STRING, CMD_TRAY_EXIT, s5.as_ptr());
     SetForegroundWindow(hwnd);
     TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, null());
+    PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
+        WM_GETMINMAXINFO => {
+            if lp != 0 {
+                let mmi = &mut *(lp as *mut MinMaxInfo);
+                let dpi = WINDOW_DPI.load(Ordering::Relaxed).max(96) as i32;
+                mmi.pt_min_track_size.x = MulDiv(560, dpi, 96);
+                mmi.pt_min_track_size.y = MulDiv(640, dpi, 96);
+                return 0;
+            }
+            0
+        }
         WM_SIZE => {
             APP.with(|cell| {
                 let st = cell.borrow();
@@ -1709,7 +1849,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
             APP.with(|cell| {
                 let mut st = cell.borrow_mut();
                 if wp == TIMER_TICK_1S {
-                    read_os_mouse_state(&mut st);
+                    st.idle_seconds = get_idle_seconds();
+                    st.tick_counter = st.tick_counter.wrapping_add(1);
                     if st.idle_seconds < 15.0 {
                         st.pending_active_secs += 1.0;
                     }
@@ -1721,7 +1862,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                         }
                     }
                     if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
-                        push_state_to_webview(&mut st);
+                        if st.tick_counter % 5 == 0 {
+                            measure_memory(&mut st);
+                        }
+                        push_tick_to_webview(&st);
                     }
                 } else if wp == TIMER_HID_FAST {
                     if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() && st.hid_snap.connected {
@@ -1794,6 +1938,61 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
             }
             0
         }
+        WM_APP_UPDATE_CHECK_DONE => {
+            let done = MANUAL_CHECK_RESULT.lock().ok().and_then(|mut g| g.take());
+            if let Some(res) = done {
+                if res.status == "update_available" && res.asset_url.is_empty() && !res.html_url.is_empty() {
+                    open_url(hwnd, &res.html_url);
+                }
+                APP.with(|cell| {
+                    let mut st = cell.borrow_mut();
+                    st.pending_update = if res.status == "update_available" { Some(res.clone()) } else { None };
+                    st.update_status = res.message.clone();
+                    st.toast_msg = Some(res.message);
+                    if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
+                        push_state_to_webview(&mut st);
+                    }
+                });
+            }
+            0
+        }
+        WM_APP_UPDATE_APPLY_DONE => {
+            let res = UPDATE_APPLY_RESULT.lock().ok().and_then(|mut g| g.take());
+            if let Some(outcome) = res {
+                match outcome {
+                    Ok(msg_str) => {
+                        APP.with(|cell| {
+                            let mut st = cell.borrow_mut();
+                            st.update_status = msg_str.clone();
+                            st.toast_msg = Some(msg_str);
+                            if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
+                                push_state_to_webview(&mut st);
+                            }
+                        });
+                        if !hwnd.is_null() {
+                            DestroyWindow(hwnd);
+                        }
+                    }
+                    Err(err_str) => {
+                        APP.with(|cell| {
+                            let mut st = cell.borrow_mut();
+                            st.update_status = err_str.clone();
+                            st.toast_msg = Some(err_str);
+                            if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
+                                push_state_to_webview(&mut st);
+                            }
+                        });
+                    }
+                }
+            }
+            0
+        }
+        WM_APP_FALLBACK_BALLOON => {
+            if let Some((title, body)) = FALLBACK_BALLOON_DATA.lock().ok().and_then(|mut g| g.take()) {
+                APP.with(|cell| send_tray_balloon(&mut cell.borrow_mut(), &title, &body));
+            }
+            0
+        }
         WM_COMMAND => {
             let cmd = wp & 0xFFFF;
             match cmd {
@@ -1842,13 +2041,29 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
             PostQuitMessage(0);
             0
         }
-        _ => DefWindowProcW(hwnd, msg, wp, lp),
+        _ => {
+            let tc = WM_TASKBAR_CREATED.load(Ordering::Relaxed);
+            if tc != 0 && msg == tc {
+                APP.with(|cell| {
+                    let mut st = cell.borrow_mut();
+                    st.tray_added = false;
+                    sync_tray_icon(&mut st, false);
+                });
+                return 0;
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
     }
 }
 
 fn main() {
     let start_instant = Instant::now();
     let smoke_test = env::args().any(|a| a == "--smoke-test");
+    let after_update = env::args().any(|a| a == "--after-update");
+    if !smoke_test {
+        migrate_legacy_data_if_needed();
+    }
+    let first_run = !config::config_path().is_file();
     cleanup_old_update_artifacts();
 
     unsafe {
@@ -1866,7 +2081,16 @@ fn main() {
 
     let cls_w = to_wide("MBC_v3_RustWebView2_Wnd");
     if !smoke_test {
-        let existing = unsafe { FindWindowW(cls_w.as_ptr(), null()) };
+        let mut existing = unsafe { FindWindowW(cls_w.as_ptr(), null()) };
+        if after_update && !existing.is_null() {
+            for _ in 0..80 {
+                thread::sleep(Duration::from_millis(50));
+                existing = unsafe { FindWindowW(cls_w.as_ptr(), null()) };
+                if existing.is_null() {
+                    break;
+                }
+            }
+        }
         if !existing.is_null() {
             unsafe {
                 PostMessageW(existing, WM_APP_SHOW, 0, 0);
@@ -1884,11 +2108,17 @@ fn main() {
         st.exe_bytes = exe_bytes;
         st.start_instant = Some(start_instant);
         st.cfg = load_config();
+        if first_run && !smoke_test {
+            save_config(&st.cfg);
+        }
         st.alert_state = load_state();
         refresh_battery_and_eval(&mut st, false, true);
     });
 
     let hwnd = unsafe {
+        let tc_name = to_wide("TaskbarCreated");
+        WM_TASKBAR_CREATED.store(RegisterWindowMessageW(tc_name.as_ptr()), Ordering::Relaxed);
+
         let hinst = GetModuleHandleW(null());
         let app_ico = LoadIconW(hinst, 1usize as *const u16);
         let icon = if app_ico.is_null() { LoadIconW(null_mut(), 32512usize as *const u16) } else { app_ico };
@@ -1912,9 +2142,10 @@ fn main() {
             let p_sys = GetProcAddress(u32_mod, b"GetDpiForSystem\0".as_ptr());
             if !p_sys.is_null() {
                 let get_dpi: unsafe extern "system" fn() -> u32 = std::mem::transmute(p_sys);
-                dpi = get_dpi() as i32;
+                dpi = (get_dpi() as i32).max(96);
             }
         }
+        WINDOW_DPI.store(dpi as u32, Ordering::Relaxed);
         let mut wr = Rect {
             left: 0,
             top: 0,
@@ -1922,9 +2153,11 @@ fn main() {
             bottom: MulDiv(820, dpi, 96),
         };
         AdjustWindowRectEx(&mut wr, style, 0, 0);
-        let win_w = wr.right - wr.left;
-        let win_h = wr.bottom - wr.top;
         let (wl, wt, wr_x, wb) = get_primary_work_area();
+        let max_w = (wr_x - wl - 24).max(520);
+        let max_h = (wb - wt - 24).max(580);
+        let win_w = (wr.right - wr.left).min(max_w);
+        let win_h = (wr.bottom - wr.top).min(max_h);
         let cx = wl + ((wr_x - wl) - win_w).max(0) / 2;
         let cy = wt + ((wb - wt) - win_h).max(0) / 2;
 
@@ -1981,8 +2214,13 @@ fn main() {
         });
         unsafe { DestroyWindow(hwnd); }
     } else {
-        let quiet_start = APP.with(|cell| cell.borrow().cfg.start_minimized)
+        let quiet_start = (!after_update && !first_run && APP.with(|cell| cell.borrow().cfg.start_minimized))
             || env::args().any(|a| a == "--minimized" || a == "--tray");
+        if after_update {
+            APP.with(|cell| {
+                cell.borrow_mut().toast_msg = Some(format!("Updated to v{}!", APP_VERSION));
+            });
+        }
         if !quiet_start {
             unsafe {
                 ShowWindow(hwnd, SW_SHOWNORMAL);
@@ -2079,9 +2317,86 @@ mod tests {
 
     #[test]
     fn version_ordering() {
+        assert!(updater::parse_version("v3.0.3") > updater::parse_version("v3.0.2"));
         assert!(updater::parse_version("v3.0.2") > updater::parse_version("v3.0.1"));
         assert!(updater::parse_version("v3.0.1") > updater::parse_version("3.0.0"));
         assert_eq!(updater::parse_version("3.0.0"), updater::parse_version("v3.0.0"));
+    }
+
+    #[test]
+    fn json_malformed_surrogate_does_not_panic() {
+        let v = parse_json("\"\\uD800\\u0041\"").expect("parse malformed surrogate");
+        let s = v.as_str().unwrap();
+        assert!(s.contains('\u{FFFD}'));
+        assert!(s.ends_with('A'));
+    }
+
+    #[test]
+    fn evaluate_device_handles_offline_charging_and_evening_hour() {
+        let mut cfg = AppConfig::default();
+        cfg.evening_hour = 22;
+        let mut alert_state = Vec::new();
+        let offline = DeviceBattery {
+            device: String::new(),
+            display_name: "No Mouse Detected".into(),
+            percentage: None,
+            is_charging: false,
+            source: "None".into(),
+            connection: "Not Connected".into(),
+            vendor_id: 0x046D,
+            product_id: 0,
+        };
+        let ev_off = monitor::evaluate_device_at_hour(&offline, &cfg, &[], &mut alert_state, None, false, 18.0);
+        assert_eq!(ev_off.time_left_str, "--");
+        assert_eq!(ev_off.evening_status, "unknown");
+        assert!(ev_off.reason.is_none());
+
+        let charging = DeviceBattery {
+            device: "g502x-plus".into(),
+            display_name: "G502X PLUS".into(),
+            percentage: Some(40.0),
+            is_charging: true,
+            source: "lghub".into(),
+            connection: "LIGHTSPEED (Charging via USB)".into(),
+            vendor_id: 0x046D,
+            product_id: 0,
+        };
+        let ev_chg = monitor::evaluate_device_at_hour(&charging, &cfg, &[], &mut alert_state, Some(1000), false, 18.0);
+        assert_eq!(ev_chg.time_left_str, "Charging");
+        assert_eq!(ev_chg.evening_status, "charging");
+        assert!(ev_chg.reason.is_none());
+
+        let dis = DeviceBattery {
+            is_charging: false,
+            percentage: Some(9.0),
+            ..charging
+        };
+        // At 18:00 with evening_hour 22 (4h left) and usable 4% / 0.74%/hr > 4h if high? Force higher default drain or lower pct:
+        cfg.default_drain_rate_pct_per_hour = 2.0;
+        let dis2 = DeviceBattery {
+            percentage: Some(30.0),
+            source: "Custom".into(),
+            ..dis
+        };
+        // Wait: (30 - 5) / 2.0 = 12.5h -> still past 22:00 at 18:00; with 10% -> (10-5)/2 = 2.5h < 4h!
+        let dis_short = DeviceBattery {
+            percentage: Some(12.0),
+            source: "Custom".into(),
+            ..dis2
+        };
+        // (12 - 5) / 2.0 = 3.5h < 4.0h until 22:00 at local_hour 18.0 (wait: low_battery_threshold is 20 so reason is "low" unless pct=25 & drain=10)
+        let ev_wont = monitor::evaluate_device_at_hour(&dis_short, &cfg, &[], &mut alert_state, None, false, 18.0);
+        assert_eq!(ev_wont.evening_status, "wont_last");
+
+        cfg.default_drain_rate_pct_per_hour = 10.0;
+        let dis_even = DeviceBattery {
+            percentage: Some(25.0),
+            ..dis_short
+        };
+        // (25 - 5) / 10.0 = 2.0h < 4.0h until 22:00, and pct 25 > low 20 -> reason == Some("evening")
+        let ev_even = monitor::evaluate_device_at_hour(&dis_even, &cfg, &[], &mut alert_state, None, false, 18.0);
+        assert_eq!(ev_even.evening_status, "wont_last");
+        assert_eq!(ev_even.reason.as_deref(), Some("evening"));
     }
 
     #[test]
@@ -2197,5 +2512,43 @@ mod tests {
         let cutoff_24h = records.last().unwrap().ts_sec - 86400.0;
         let recent_cnt = ds.iter().filter(|h| h.ts_sec >= cutoff_24h).count();
         assert!(recent_cnt >= 280);
+    }
+
+    #[test]
+    fn appdata_migration_copies_and_merges_without_data_loss() {
+        let root = env::temp_dir().join("mbc_appdata_migration_test");
+        let _ = fs::remove_dir_all(&root);
+        let leg = root.join("legacy_downloads");
+        let tgt = root.join("appdata_target");
+        fs::create_dir_all(leg.join("icons")).unwrap();
+
+        fs::write(leg.join("config.json"), "{\"theme\":\"Light\"}\n").unwrap();
+        fs::write(leg.join("state.json"), "{\"g502\":{\"last_pct\":18}}\n").unwrap();
+        fs::write(leg.join("icons").join("g502x_plus.png"), b"pngdata").unwrap();
+        let h_old = "{\"ts\":\"2026-12-01T10:00:00+00:00\",\"device\":\"g502\",\"pct\":80}\n\
+                     {\"ts\":\"2026-12-02T10:00:00+00:00\",\"device\":\"g502\",\"pct\":70}\n";
+        fs::write(leg.join("history.jsonl"), h_old).unwrap();
+
+        // Simulate target already having one overlapping sample + one newer sample
+        fs::create_dir_all(&tgt).unwrap();
+        let h_cur = "{\"ts\":\"2026-12-02T10:00:00+00:00\",\"device\":\"g502\",\"pct\":70}\n\
+                     {\"ts\":\"2026-12-14T12:00:00+00:00\",\"device\":\"g502\",\"pct\":50}\n";
+        fs::write(tgt.join("history.jsonl"), h_cur).unwrap();
+
+        config::migrate_legacy_data_from(&leg, &tgt);
+
+        assert_eq!(fs::read_to_string(tgt.join("config.json")).unwrap(), "{\"theme\":\"Light\"}\n");
+        assert_eq!(fs::read_to_string(tgt.join("state.json")).unwrap(), "{\"g502\":{\"last_pct\":18}}\n");
+        assert_eq!(fs::read(tgt.join("icons").join("g502x_plus.png")).unwrap(), b"pngdata");
+
+        let merged = fs::read_to_string(tgt.join("history.jsonl")).unwrap();
+        let lines: Vec<&str> = merged.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("2026-12-01T10:00:00+00:00"));
+        assert!(lines[1].contains("2026-12-02T10:00:00+00:00"));
+        assert!(lines[2].contains("2026-12-14T12:00:00+00:00"));
+        assert!(tgt.join(".migrated_dirs").is_file());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

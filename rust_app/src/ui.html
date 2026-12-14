@@ -206,6 +206,16 @@
   .dpi-chip.active { background: var(--comp-soft); border-color: var(--comp); color: var(--comp); }
   .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--border); cursor: pointer; }
   .swatch.active { border-color: var(--fg); transform: scale(1.1); }
+  .game-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 8px; border-radius: 7px; background: var(--card-alt);
+    border: 1px solid var(--border); font-size: 11px; font-weight: 600; color: var(--fg);
+  }
+  .game-chip button {
+    border: 0; background: transparent; color: var(--muted); cursor: pointer;
+    padding: 0 2px; font-size: 11px; line-height: 1;
+  }
+  .game-chip button:hover { color: var(--red); }
 
   .footer {
     font-size: 11px; color: var(--muted); display: flex;
@@ -235,7 +245,7 @@
       <div class="dev-wrap">
         <button class="dev-pill" id="devBtn" onclick="toggleMenu('devMenu')">
           <img id="devPillIcon" class="dev-pill-icon" alt="" />
-          <span id="devPillText">G502 X PLUS</span>
+          <span id="devPillText">Loading...</span>
           <span>&#9662;</span>
         </button>
         <div class="menu-pop left" id="devMenu"></div>
@@ -268,42 +278,42 @@
       <div class="ring-wrap">
         <svg viewBox="0 0 116 116" width="114" height="114">
           <circle cx="58" cy="58" r="48" fill="none" stroke="var(--card-alt)" stroke-width="10"></circle>
-          <circle id="ringArc" cx="58" cy="58" r="48" fill="none" stroke="var(--green)" stroke-width="10"
-                  stroke-linecap="round" stroke-dasharray="301.59" stroke-dashoffset="27"
+          <circle id="ringArc" cx="58" cy="58" r="48" fill="none" stroke="var(--muted)" stroke-width="10"
+                  stroke-linecap="round" stroke-dasharray="301.59" stroke-dashoffset="301.59"
                   transform="rotate(-90 58 58)"></circle>
         </svg>
         <div class="ring-center">
-          <div class="pct-big" id="heroPct">91%</div>
+          <div class="pct-big" id="heroPct">--</div>
           <div class="pct-sub" id="heroSub">BATTERY</div>
         </div>
       </div>
       <div style="flex:1;min-width:0">
-        <div class="dev-name" id="devName">G502 X PLUS</div>
+        <div class="dev-name" id="devName">Detecting Mouse...</div>
         <div class="pill-row">
-          <span class="pill" style="color:var(--accent)" id="connBadge">LIGHTSPEED</span>
-          <span class="pill" style="color:var(--green)" id="eveningBadge">Will last past 22:00</span>
+          <span class="pill" style="color:var(--accent)" id="connBadge">--</span>
+          <span class="pill" style="color:var(--green)" id="eveningBadge">--</span>
           <span class="pill click" style="color:var(--comp);background:var(--comp-soft)" id="learnPill" onclick="openModal('learnedModal')">Learning</span>
         </div>
-        <div class="muted" id="heroMeta">Source: History &bull; Low 20% &bull; Critical 10%</div>
+        <div class="muted" id="heroMeta">Checking devices...</div>
       </div>
     </div>
 
     <div class="metrics">
       <div class="card metric-card">
         <div class="metric-k" id="kRem">Battery Remaining</div>
-        <div class="metric-v" id="vRem">~57.3 h</div>
+        <div class="metric-v" id="vRem">--</div>
       </div>
       <div class="card metric-card">
         <div class="metric-k" id="kDrain">Usage Drain Rate</div>
-        <div class="metric-v" style="color:var(--comp)" id="vDrain">1.50 %/hr</div>
+        <div class="metric-v" style="color:var(--comp)" id="vDrain">--</div>
       </div>
       <div class="card metric-card">
         <div class="metric-k" id="kPower">Est. Power Draw</div>
-        <div class="metric-v" id="vPower">~14 mW</div>
+        <div class="metric-v" id="vPower">--</div>
       </div>
       <div class="card metric-card">
         <div class="metric-k" id="kIdle">Idle Time</div>
-        <div class="metric-v" id="vIdle">0 s</div>
+        <div class="metric-v" id="vIdle">--</div>
       </div>
     </div>
 
@@ -418,6 +428,7 @@
           <button class="btn-sec" id="btnAddGame" onclick="post('add_game')">+ Game</button>
         </div>
       </div>
+      <div id="autoGamesList" style="display:none;flex-wrap:wrap;gap:6px;margin:2px 0 6px"></div>
       <div class="row-between">
         <span style="font-size:12.5px;font-weight:600" id="lSwap">Swap Primary &amp; Secondary Buttons</span>
         <button class="switch" id="swSwap" onclick="post('toggle',{key:'swap_buttons'})"></button>
@@ -460,7 +471,7 @@
             <button data-hz="125">125 Hz</button>
           </div>
         </div>
-        <div class="row-between">
+        <div class="row-between" id="rgbRow">
           <span style="font-size:12px;font-weight:600" id="lRgb">LIGHTSYNC RGB</span>
           <div class="seg" id="rgbSeg">
             <button data-rgb="Off (Eco)">Off</button>
@@ -469,7 +480,7 @@
             <button data-rgb="Cycle">Cycle</button>
           </div>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;margin-top:4px">
+        <div id="rgbColorRow" style="display:flex;align-items:center;gap:8px;margin-top:4px">
           <span class="muted" id="lColor">Color:</span>
           <div id="swatchRow" style="display:flex;gap:8px"></div>
         </div>
@@ -525,22 +536,15 @@
         <span style="font-size:13px;font-weight:600" id="lAutoStart">Start Automatically with Windows</span>
         <button class="switch" id="swAuto" onclick="post('toggle',{key:'autostart'})"></button>
       </div>
-      <div class="row-between">
-        <div>
-          <span style="font-size:13px;font-weight:600" id="tOnlineIcons">Online Mouse Icons (Opt-In)</span>
-          <div class="muted" style="margin-top:2px" id="tOnlineHint">Off by default for privacy. Looks up Wikimedia icon only when enabled.</div>
-        </div>
-        <button class="switch" id="swIcons" onclick="post('toggle',{key:'auto_fetch_mouse_icons'})"></button>
-      </div>
     </div>
 
     <div class="card">
       <div class="card-title" id="tLocalPrefs">Preferences Backup</div>
-      <div class="muted" style="margin:2px 0 10px" id="tLocalDesc">Settings auto-save atomically to config.json. Export or import a backup anytime.</div>
+      <div class="muted" style="margin:2px 0 10px" id="tLocalDesc">Settings and battery history auto-save to %LOCALAPPDATA%\MouseBatteryControl (safe if Downloads is cleaned). Export or import a backup anytime.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn-primary" id="btnExport" onclick="post('export_cfg')">Export Preferences (.json)</button>
         <button class="btn-sec" id="btnImport" onclick="post('import_cfg')">Import Preferences (.json)</button>
-        <button class="btn-sec" id="btnOpenFolderCard" onclick="post('open_folder')">Open App Folder</button>
+        <button class="btn-sec" id="btnOpenFolderCard" onclick="post('open_folder')">Open Data Folder</button>
       </div>
     </div>
 
@@ -559,17 +563,17 @@
       <div style="font-size:12px;font-weight:700;margin:4px 0" id="diagTotal">Total Active RAM: --</div>
       <div style="font-size:12px;font-weight:600;color:var(--comp);margin:4px 0" id="diagLaunch">UI Ready Time: --</div>
       <div class="row-between" style="margin-top:8px;padding-bottom:0">
-        <span class="muted" id="updStatus">Version 3.0.2 (GitHub Release source)</span>
+        <span class="muted" id="updStatus">Version 3.0.3 (GitHub Release source)</span>
         <div style="display:flex;gap:6px;align-items:center">
           <button class="btn-primary" id="btnInstallUpd" style="display:none;background:var(--green);color:#041208" onclick="startApplyUpdate()">Install Update</button>
-          <button class="btn-primary" id="btnCheckUpd" onclick="post('check_update')">Check for Updates</button>
+          <button class="btn-primary" id="btnCheckUpd" onclick="startCheckUpdate()">Check for Updates</button>
         </div>
       </div>
     </div>
   </div>
 
   <div class="footer">
-    <span id="footLeft">Mouse Battery &amp; Control v3.0.2</span>
+    <span id="footLeft">Mouse Battery &amp; Control v3.0.3</span>
     <span id="footRight">Host RAM: --</span>
   </div>
 
@@ -607,7 +611,7 @@
       chart: 'Battery History', resetZoom: 'Reset Zoom', forecast: 'Forecast', now: 'Now',
       collecting: 'Collecting battery samples...', noRangeSamples: 'No samples in this time window — switch to 7d / 30d or wait for new samples',
       mSettings: 'App Settings', mTestNotify: 'Send Test Notification', mRefresh: 'Refresh Battery Now',
-      mOpenFolder: 'Open App Folder', mAbout: 'About & Diagnostics',
+      mOpenFolder: 'Open Data Folder', mAbout: 'About & Diagnostics',
       tabs: {'Dashboard':'Dashboard','Notifications':'Notifications','Mouse Control':'Mouse Control','Settings':'Settings'},
       notifEn: 'Enable Battery Notifications', sound: 'Notification Sound', preview: 'Preview',
       even: 'Evening Target Hour', low: 'Low Battery Warning', crit: 'Critical Battery Warning',
@@ -623,14 +627,16 @@
       appearance: 'Appearance', theme: 'Appearance Theme', accentMode: 'Accent Color',
       compAcc: 'Complementary Palette Accents', lang: 'Language',
       behavior: 'App Behavior', startMin: 'Start Quietly in System Tray', closeTray: 'Close to System Tray', autoStart: 'Start Automatically with Windows',
-      onlineIcons: 'Online Mouse Icons (Opt-In)',
-      onlineHint: 'Off by default for privacy. Looks up Wikimedia icon only when enabled.',
       localPrefs: 'Preferences Backup',
-      localDesc: 'Settings auto-save atomically to config.json. Export or import a backup anytime.',
+      localDesc: 'Settings and battery history auto-save to %LOCALAPPDATA%\\MouseBatteryControl (safe if Downloads is cleaned). Export or import a backup anytime.',
       expBtn: 'Export Preferences (.json)', impBtn: 'Import Preferences (.json)',
-      diagTitle: 'Runtime Diagnostics & Updates', checkUpd: 'Check for Updates', installUpd: 'Install Update', updating: 'Updating...',
+      diagTitle: 'Runtime Diagnostics & Updates', checkUpd: 'Check for Updates', checkingUpd: 'Checking...', installUpd: 'Install Update', updating: 'Updating...',
       close: 'Close', learnedTitle: 'Learned So Far', aboutTitle: 'About Mouse Battery & Control',
       customIconTip: 'Click to choose custom mouse icon',
+      noMouse: 'NO MOUSE', noMouseMeta: 'Connect a Logitech mouse or open G HUB to monitor battery',
+      noDevicesMenu: 'No wireless mouse detected', restoreHidden: (n) => `Restore Hidden (${n})`,
+      hidLive: 'HID++ Live', hidUnavail: 'HID++ Unavailable',
+      hidUnavailMsg: 'Logitech HID++ 2.0 mouse not detected. Windows pointer controls above still apply.',
       evenCharging: 'Charging Now', evenWont: (h) => `Won't last till ${h}:00`, evenWill: (h) => `Will last past ${h}:00`,
       stageLearned: 'Learned', stageCalib: 'Calibrating', stageLearn: 'Learning'
     },
@@ -640,7 +646,7 @@
       chart: 'История заряда', resetZoom: 'Сброс масштаба', forecast: 'Прогноз', now: 'Сейчас',
       collecting: 'Сбор данных о заряде...', noRangeSamples: 'Нет замеров за этот период — выберите 7d / 30d или дождитесь новых',
       mSettings: 'Настройки приложения', mTestNotify: 'Тестовое уведомление', mRefresh: 'Обновить заряд сейчас',
-      mOpenFolder: 'Открыть папку программы', mAbout: 'О программе и диагностика',
+      mOpenFolder: 'Открыть папку данных', mAbout: 'О программе и диагностика',
       tabs: {'Dashboard':'Обзор','Notifications':'Уведомления','Mouse Control':'Мышь','Settings':'Настройки'},
       notifEn: 'Включить уведомления о заряде', sound: 'Звук уведомления', preview: 'Тест',
       even: 'Вечернее время (цель)', low: 'Предупреждение о низком заряде', crit: 'Критический заряд',
@@ -656,14 +662,16 @@
       appearance: 'Оформление', theme: 'Тема оформления', accentMode: 'Цвет акцента',
       compAcc: 'Комплементарные акценты', lang: 'Язык интерфейса',
       behavior: 'Поведение приложения', startMin: 'Тихий запуск в трее', closeTray: 'Сворачивать в трей при закрытии', autoStart: 'Запускать с Windows',
-      onlineIcons: 'Поиск иконок онлайн (опция)',
-      onlineHint: 'По умолчанию отключено. Загружает фото с Wikimedia только при включении.',
       localPrefs: 'Резервная копия настроек',
-      localDesc: 'Настройки сохраняются в config.json. Вы можете экспортировать или импортировать их.',
+      localDesc: 'Настройки и история заряда сохраняются в %LOCALAPPDATA%\\MouseBatteryControl (не потеряются при очистке Загрузок). Доступен экспорт и импорт.',
       expBtn: 'Экспорт настроек (.json)', impBtn: 'Импорт настроек (.json)',
-      diagTitle: 'Диагностика и обновления', checkUpd: 'Проверить обновления', installUpd: 'Установить обновление', updating: 'Обновление...',
+      diagTitle: 'Диагностика и обновления', checkUpd: 'Проверить обновления', checkingUpd: 'Проверка...', installUpd: 'Установить обновление', updating: 'Обновление...',
       close: 'Закрыть', learnedTitle: 'Накопленная статистика', aboutTitle: 'О программе Mouse Battery & Control',
       customIconTip: 'Нажмите, чтобы выбрать свою иконку мыши',
+      noMouse: 'НЕТ МЫШИ', noMouseMeta: 'Подключите мышь Logitech или откройте G HUB',
+      noDevicesMenu: 'Беспроводная мышь не найдена', restoreHidden: (n) => `Вернуть скрытые (${n})`,
+      hidLive: 'HID++ активен', hidUnavail: 'HID++ недоступен',
+      hidUnavailMsg: 'Мышь Logitech HID++ 2.0 не найдена. Настройки Windows выше по-прежнему работают.',
       evenCharging: 'Идёт зарядка', evenWont: (h) => `Не хватит до ${h}:00`, evenWill: (h) => `Хватит дольше ${h}:00`,
       stageLearned: 'Обучено', stageCalib: 'Калибровка', stageLearn: 'Обучение'
     }
@@ -685,15 +693,35 @@
 
   let lastTabsSig = '';
   let lastDevMenuSig = '';
+  let lastGamesSig = '';
   let lastHidSlotsSig = '';
   let lastHidDpiSig = '';
   let lastChartSig = '';
   let isApplyingUpdate = false;
+  let isCheckingUpdate = false;
 
+  function escHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
   function post(cmd, payload) {
     if (window.chrome && window.chrome.webview) {
       window.chrome.webview.postMessage(Object.assign({ cmd }, payload || {}));
     }
+  }
+  function startCheckUpdate() {
+    if (isCheckingUpdate) return;
+    isCheckingUpdate = true;
+    const b = document.getElementById('btnCheckUpd');
+    const lang = (state && state.config && state.config.language) || 'en';
+    const L = I18N[lang] || I18N.en;
+    b.disabled = true;
+    b.textContent = L.checkingUpd;
+    post('check_update');
   }
   function startApplyUpdate() {
     if (isApplyingUpdate) return;
@@ -813,6 +841,11 @@
   // Easter egg triggers: typing "matrix" OR clicking title 5 times within 2.5s
   let keyBuf = '';
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeModals();
+      closeMenus();
+      return;
+    }
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -1362,29 +1395,43 @@
 
   function renderLearnedModal() {
     const h = state.health || {};
-    const sessHtml = (state.recent_sessions || []).map(s =>
-      `<div>${s.end_label}: ${s.start_pct}% &rarr; ${s.end_pct}% (${s.duration_h.toFixed(1)}h, ${s.rate.toFixed(2)}%/hr)</div>`
-    ).join('') || '<div>Collecting discharging sessions...</div>';
+    const isRu = (state.config && state.config.language) === 'ru';
+    const sessHtml = (state.recent_sessions || []).map(s => {
+      const when = s.t1_sec ? formatHoverTime(s.t1_sec) : s.end_label;
+      return `<div>${escHtml(when)}: ${Math.round(s.start_pct)}% &rarr; ${Math.round(s.end_pct)}% (${Number(s.duration_h).toFixed(1)}h, ${Number(s.rate).toFixed(2)}%/hr)</div>`;
+    }).join('') || `<div>${isRu ? 'Идёт сбор сессий разряда...' : 'Collecting discharging sessions...'}</div>`;
+    const pctCal = Math.min(100, Math.round((state.total_discharge_pct || 0) / 80 * 100));
+    const rateLabel = state.is_learned
+      ? (isRu ? `Обучено на ${state.sessions_used} сессиях` : `Learned from ${state.sessions_used} sessions`)
+      : (isRu ? 'Базовая оценка' : 'Baseline estimate');
+    const healthLine = h.health_pct
+      ? `<div>${isRu ? 'Оценка ёмкости' : 'Estimated Health'}: ${h.health_pct}% (~${h.est_capacity_mah} mAh / ${h.est_capacity_mwh} mWh)</div>`
+      : `<div>${isRu ? 'Для оценки ёмкости требуется &ge; 2.0 активных циклов (&ge;200% разряда).' : 'Needs &ge; 2.0 active cycles (&ge;200% active discharge) to estimate capacity.'}</div>`;
     document.getElementById('learnedBody').innerHTML = `
-      <div style="margin:6px 0"><strong>Cumulative Discharge:</strong> ${state.total_discharge_pct}% / 80% (${Math.min(100, Math.round(state.total_discharge_pct/80*100))}% calibrated)</div>
-      <div><strong>Active Drain Rate:</strong> ${state.drain_rate.toFixed(2)} %/hr (${state.is_learned ? 'Learned from ' + state.sessions_used + ' sessions' : 'Baseline estimate'})</div>
-      <div style="margin:10px 0 4px"><strong>Battery Health (Experimental Estimate):</strong></div>
-      <div>Status: ${h.status} &bull; Charge cycles: ${h.charge_cycles} &bull; Active cycles: ${h.active_cycles}</div>
-      ${h.health_pct ? `<div>Estimated Health: ${h.health_pct}% (~${h.est_capacity_mah} mAh / ${h.est_capacity_mwh} mWh)</div>` : `<div>Needs &ge; 2.0 active cycles (&ge;200% active discharge) to estimate capacity.</div>`}
-      <div style="margin:10px 0 4px"><strong>Recent Sessions:</strong></div>
+      <div style="margin:6px 0"><strong>${isRu ? 'Накопленный разряд' : 'Cumulative Discharge'}:</strong> ${state.total_discharge_pct}% / 80% (${pctCal}% ${isRu ? 'калибровки' : 'calibrated'})</div>
+      <div><strong>${isRu ? 'Активный разряд' : 'Active Drain Rate'}:</strong> ${Number(state.drain_rate || 0).toFixed(2)} %/hr (${escHtml(rateLabel)})</div>
+      <div style="margin:10px 0 4px"><strong>${isRu ? 'Здоровье батареи (оценка)' : 'Battery Health (Experimental Estimate)'}:</strong></div>
+      <div>${isRu ? 'Статус' : 'Status'}: ${escHtml(h.status || '--')} &bull; ${isRu ? 'Циклов заряда' : 'Charge cycles'}: ${h.charge_cycles || 0} &bull; ${isRu ? 'Активных циклов' : 'Active cycles'}: ${h.active_cycles || 0}</div>
+      ${healthLine}
+      <div style="margin:10px 0 4px"><strong>${isRu ? 'Недавние сессии' : 'Recent Sessions'}:</strong></div>
       ${sessHtml}
     `;
   }
 
   function renderAboutModal() {
     const hid = state.hidpp || {};
+    const isRu = (state.config && state.config.language) === 'ru';
+    const pctTxt = (typeof state.battery_pct === 'number' && state.source !== 'None')
+      ? `${state.battery_pct.toFixed(0)}% ${isRu ? 'через' : 'via'} ${escHtml(state.source)}`
+      : (isRu ? 'Нет данных' : 'Not detected');
+    const hidTxt = hid.connected ? (isRu ? 'Активен' : 'Active') : (isRu ? 'Недоступен' : 'Unavailable');
     document.getElementById('aboutBody').innerHTML = `
-      <div><strong>Version:</strong> v3.0.2</div>
-      <div><strong>Active Mouse:</strong> ${state.device_name} (${state.battery_pct.toFixed(0)}% via ${state.source})</div>
-      <div><strong>Firmware:</strong> ${hid.firmware || 'Unknown'} &bull; <strong>HID++ Live:</strong> ${hid.connected ? 'Active' : 'Unavailable'}</div>
-      <div style="margin-top:8px"><strong>Architecture Highlights:</strong></div>
-      <div>&bull; Lightweight native background tray daemon handles HID++ 2.0, G HUB SQLite, Win32 mouse controls, and atomic config/history persistence.</div>
-      <div>&bull; Dashboard interface unloads automatically when closed to tray, keeping background memory usage around ~2&ndash;4 MB.</div>
+      <div><strong>${isRu ? 'Версия' : 'Version'}:</strong> v3.0.3</div>
+      <div><strong>${isRu ? 'Активная мышь' : 'Active Mouse'}:</strong> ${escHtml(state.device_name)} (${pctTxt})</div>
+      <div><strong>${isRu ? 'Прошивка' : 'Firmware'}:</strong> ${escHtml(hid.firmware || (isRu ? 'Неизвестно' : 'Unknown'))} &bull; <strong>HID++ Live:</strong> ${hidTxt}</div>
+      <div style="margin-top:8px"><strong>${isRu ? 'Особенности архитектуры' : 'Architecture Highlights'}:</strong></div>
+      <div>&bull; ${isRu ? 'Лёгкий нативный фоновый процесс в трее управляет HID++ 2.0, G HUB SQLite, Win32-настройками и атомарным сохранением.' : 'Lightweight native background tray daemon handles HID++ 2.0, G HUB SQLite, Win32 mouse controls, and atomic config/history persistence.'}</div>
+      <div>&bull; ${isRu ? 'Интерфейс WebView2 полностью выгружается при закрытии в трей, оставляя ~2–4 МБ в ОЗУ.' : 'Dashboard interface unloads automatically when closed to tray, keeping background memory usage around ~2&ndash;4 MB.'}</div>
     `;
   }
 
@@ -1448,20 +1495,36 @@
     document.getElementById('lStartMin').textContent = L.startMin;
     document.getElementById('lCloseTray').textContent = L.closeTray;
     document.getElementById('lAutoStart').textContent = L.autoStart;
-    document.getElementById('tOnlineIcons').textContent = L.onlineIcons;
-    document.getElementById('tOnlineHint').textContent = L.onlineHint;
     document.getElementById('tLocalPrefs').textContent = L.localPrefs;
     document.getElementById('tLocalDesc').textContent = L.localDesc;
     document.getElementById('btnExport').textContent = L.expBtn;
     document.getElementById('btnImport').textContent = L.impBtn;
     document.getElementById('btnOpenFolderCard').textContent = L.mOpenFolder;
     document.getElementById('tDiagTitle').textContent = L.diagTitle;
-    document.getElementById('btnCheckUpd').textContent = L.checkUpd;
+    if (!isCheckingUpdate) {
+      document.getElementById('btnCheckUpd').textContent = L.checkUpd;
+    }
     document.getElementById('btnCloseLearned').textContent = L.close;
     document.getElementById('btnCloseAbout').textContent = L.close;
     document.getElementById('mLearnedTitle').textContent = L.learnedTitle;
     document.getElementById('mAboutTitle').textContent = L.aboutTitle;
     return L;
+  }
+
+  function applyTick(t) {
+    if (!t || !state) return;
+    state.idle_seconds = t.idle_seconds;
+    state.ws_kb = t.ws_kb;
+    state.priv_kb = t.priv_kb;
+    state.child_count = t.child_count;
+    state.child_ws_kb = t.child_ws_kb;
+    state.child_priv_kb = t.child_priv_kb;
+    document.getElementById('vIdle').textContent = t.idle_seconds < 60 ? `${Math.round(t.idle_seconds)} s` : `${(t.idle_seconds / 60).toFixed(1)} m`;
+    document.getElementById('diagHost').textContent = `Host RAM: ${(t.ws_kb / 1024).toFixed(2)} MB WS / ${(t.priv_kb / 1024).toFixed(2)} MB Priv`;
+    document.getElementById('diagChild').textContent = `WebView2 Child RAM (${t.child_count} procs): ${(t.child_ws_kb / 1024).toFixed(2)} MB WS / ${(t.child_priv_kb / 1024).toFixed(2)} MB Priv`;
+    const totWs = (t.ws_kb + t.child_ws_kb) / 1024, totPriv = (t.priv_kb + t.child_priv_kb) / 1024;
+    document.getElementById('diagTotal').textContent = `Total Active RAM: ${totWs.toFixed(2)} MB WS / ${totPriv.toFixed(2)} MB Priv`;
+    document.getElementById('footRight').textContent = `Host: ${(t.ws_kb / 1024).toFixed(1)} MB  |  Total: ${totWs.toFixed(1)} MB WS`;
   }
 
   function applyState(s) {
@@ -1501,6 +1564,13 @@
       lastDevMenuSig = devSig;
       const menu = document.getElementById('devMenu');
       menu.innerHTML = '';
+      if ((s.devices || []).length === 0) {
+        const emptyEl = document.createElement('div');
+        emptyEl.className = 'muted';
+        emptyEl.style.padding = '7px 10px';
+        emptyEl.textContent = L.noDevicesMenu;
+        menu.appendChild(emptyEl);
+      }
       (s.devices || []).forEach(d => {
         const item = document.createElement('button');
         item.className = 'menu-item';
@@ -1527,34 +1597,49 @@
       if ((cfg.hidden_devices || []).length > 0) {
         const resBtn = document.createElement('button');
         resBtn.className = 'menu-item';
-        resBtn.textContent = `Restore Hidden (${cfg.hidden_devices.length})`;
+        resBtn.textContent = L.restoreHidden(cfg.hidden_devices.length);
         resBtn.onclick = () => { closeMenus(); post('restore_hidden'); };
         menu.appendChild(resBtn);
       }
     }
 
-    const pct = Math.round(s.battery_pct);
-    const col = pct <= cfg.critical_battery_threshold ? 'var(--red)' : (pct <= cfg.low_battery_threshold ? 'var(--amber)' : 'var(--green)');
+    const hasMouse = typeof s.battery_pct === 'number' && !Number.isNaN(s.battery_pct) && s.source !== 'None';
     const circ = 2 * Math.PI * 48;
     const arc = document.getElementById('ringArc');
-    arc.style.stroke = col;
-    arc.setAttribute('stroke-dashoffset', (circ * (1 - Math.max(1, Math.min(100, s.battery_pct)) / 100)).toFixed(2));
-    document.getElementById('heroPct').textContent = pct + '%';
-    document.getElementById('heroSub').textContent = s.charging ? L.charging : L.battery;
+    const evEl = document.getElementById('eveningBadge');
+    const vr = document.getElementById('vRem');
+    const hh = String(cfg.evening_hour).padStart(2, '0');
     document.getElementById('devName').textContent = s.device_name;
     document.getElementById('connBadge').textContent = s.connection;
-    const evEl = document.getElementById('eveningBadge');
-    const hh = String(cfg.evening_hour).padStart(2, '0');
-    evEl.textContent = s.evening_status === 'charging' ? L.evenCharging : (s.evening_status === 'wont_last' ? L.evenWont(hh) : L.evenWill(hh));
-    evEl.style.color = s.evening_status === 'wont_last' ? 'var(--amber)' : 'var(--green)';
     document.getElementById('learnPill').textContent = s.total_discharge_pct >= 80 ? L.stageLearned : (s.total_discharge_pct >= 35 ? L.stageCalib : L.stageLearn);
-    document.getElementById('heroMeta').textContent = `Source: ${s.source} \u2022 Low ${cfg.low_battery_threshold}% \u2022 Critical ${cfg.critical_battery_threshold}%`;
 
-    const vr = document.getElementById('vRem');
-    vr.textContent = s.time_left_str;
-    vr.style.color = col;
-    document.getElementById('vDrain').textContent = `${s.drain_rate.toFixed(2)}%/hr`;
-    document.getElementById('vPower').textContent = s.power_mw ? `~${Math.round(s.power_mw)} mW` : '--';
+    if (!hasMouse) {
+      arc.style.stroke = 'var(--muted)';
+      arc.setAttribute('stroke-dashoffset', circ.toFixed(2));
+      document.getElementById('heroPct').textContent = '--';
+      document.getElementById('heroSub').textContent = L.noMouse;
+      evEl.style.display = 'none';
+      document.getElementById('heroMeta').textContent = L.noMouseMeta;
+      vr.textContent = '--';
+      vr.style.color = 'var(--muted)';
+      document.getElementById('vDrain').textContent = `${Number(s.drain_rate || 0).toFixed(2)}%/hr`;
+      document.getElementById('vPower').textContent = '--';
+    } else {
+      const pct = Math.round(s.battery_pct);
+      const col = s.charging ? 'var(--accent)' : (pct <= cfg.critical_battery_threshold ? 'var(--red)' : (pct <= cfg.low_battery_threshold ? 'var(--amber)' : 'var(--green)'));
+      arc.style.stroke = col;
+      arc.setAttribute('stroke-dashoffset', (circ * (1 - Math.max(1, Math.min(100, s.battery_pct)) / 100)).toFixed(2));
+      document.getElementById('heroPct').textContent = pct + '%';
+      document.getElementById('heroSub').textContent = s.charging ? L.charging : L.battery;
+      evEl.style.display = 'inline-block';
+      evEl.textContent = s.evening_status === 'charging' ? L.evenCharging : (s.evening_status === 'wont_last' ? L.evenWont(hh) : L.evenWill(hh));
+      evEl.style.color = s.charging ? 'var(--accent)' : (s.evening_status === 'wont_last' ? 'var(--amber)' : 'var(--green)');
+      document.getElementById('heroMeta').textContent = `Source: ${s.source} \u2022 Low ${cfg.low_battery_threshold}% \u2022 Critical ${cfg.critical_battery_threshold}%`;
+      vr.textContent = s.charging ? L.evenCharging : s.time_left_str;
+      vr.style.color = col;
+      document.getElementById('vDrain').textContent = `${Number(s.drain_rate || 0).toFixed(2)}%/hr`;
+      document.getElementById('vPower').textContent = s.power_mw ? `~${Math.round(s.power_mw)} mW` : '--';
+    }
     document.getElementById('vIdle').textContent = s.idle_seconds < 60 ? `${Math.round(s.idle_seconds)} s` : `${(s.idle_seconds/60).toFixed(1)} m`;
 
     // Notifications
@@ -1576,13 +1661,37 @@
     document.getElementById('prePrecision').classList.toggle('active', s.pointer_speed===8 && cfg.accel_mode==='Off' && s.scroll_lines===3);
     document.getElementById('preProd').classList.toggle('active', s.pointer_speed===14 && cfg.accel_mode==='On' && s.scroll_lines===6);
 
+    const games = cfg.auto_games || [];
+    const gamesSig = JSON.stringify(games);
+    if (gamesSig !== lastGamesSig) {
+      lastGamesSig = gamesSig;
+      const gl = document.getElementById('autoGamesList');
+      gl.innerHTML = '';
+      gl.style.display = games.length > 0 ? 'flex' : 'none';
+      games.forEach(g => {
+        const chip = document.createElement('span');
+        chip.className = 'game-chip';
+        const nm = document.createElement('span');
+        nm.textContent = g;
+        const rm = document.createElement('button');
+        rm.textContent = '\u2715';
+        rm.title = g;
+        rm.onclick = () => post('remove_game', { name: g });
+        chip.appendChild(nm);
+        chip.appendChild(rm);
+        gl.appendChild(chip);
+      });
+    }
+
     const hid = s.hidpp || {};
     const hb = document.getElementById('hidBadge');
-    hb.textContent = hid.connected ? 'HID++ Live' : 'HID++ Unavailable';
+    hb.textContent = hid.connected ? L.hidLive : L.hidUnavail;
     hb.style.color = hid.connected ? 'var(--green)' : 'var(--muted)';
     document.getElementById('hidControlsBody').style.display = hid.connected ? 'block' : 'none';
     document.getElementById('hidUnavailMsg').style.display = hid.connected ? 'none' : 'block';
-    document.getElementById('hidUnavailMsg').textContent = 'Logitech HID++ 2.0 mouse not detected. Windows pointer controls above still apply.';
+    document.getElementById('hidUnavailMsg').textContent = L.hidUnavailMsg;
+    document.getElementById('rgbRow').style.display = hid.has_rgb ? 'flex' : 'none';
+    document.getElementById('rgbColorRow').style.display = hid.has_rgb ? 'flex' : 'none';
     document.getElementById('vDpi').textContent = hid.dpi ? `${hid.dpi} DPI` : '--';
     document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('active', (b.getAttribute('data-mode') === 'onboard' ? 1 : 2) === hid.onboard_mode));
 
@@ -1640,7 +1749,6 @@
     document.getElementById('swStartMin').classList.toggle('on', !!cfg.start_minimized);
     document.getElementById('swTray').classList.toggle('on', !!cfg.close_to_tray);
     document.getElementById('swAuto').classList.toggle('on', !!s.autostart);
-    document.getElementById('swIcons').classList.toggle('on', !!cfg.auto_fetch_mouse_icons);
     document.getElementById('diagExe').textContent = `Executable Size: ${(s.exe_bytes/1024).toFixed(1)} KB (${s.exe_bytes} bytes)`;
     document.getElementById('diagHost').textContent = `Host RAM: ${(s.ws_kb/1024).toFixed(2)} MB WS / ${(s.priv_kb/1024).toFixed(2)} MB Priv`;
     document.getElementById('diagChild').textContent = `WebView2 Child RAM (${s.child_count} procs): ${(s.child_ws_kb/1024).toFixed(2)} MB WS / ${(s.child_priv_kb/1024).toFixed(2)} MB Priv`;
@@ -1648,6 +1756,12 @@
     document.getElementById('diagTotal').textContent = `Total Active RAM: ${totWs.toFixed(2)} MB WS / ${totPriv.toFixed(2)} MB Priv`;
     document.getElementById('diagLaunch').textContent = `WebView2 UI Ready (this launch): ${(s.launch_ms || 0).toFixed(1)} ms`;
     if (s.update_status) document.getElementById('updStatus').textContent = s.update_status;
+    if (s.update_status && s.update_status !== 'Checking for updates...') {
+      isCheckingUpdate = false;
+      const bc = document.getElementById('btnCheckUpd');
+      bc.disabled = false;
+      bc.textContent = L.checkUpd;
+    }
     if (s.update_status && /fail|error|mismatch|abort|missing|valid/i.test(s.update_status)) {
       isApplyingUpdate = false;
     }
@@ -1674,7 +1788,11 @@
   }
 
   if (window.chrome && window.chrome.webview) {
-    window.chrome.webview.addEventListener('message', (e) => { if (e && e.data) applyState(e.data); });
+    window.chrome.webview.addEventListener('message', (e) => {
+      if (!e || !e.data) return;
+      if (e.data.tick) applyTick(e.data);
+      else applyState(e.data);
+    });
     post('ready');
   }
 </script>

@@ -277,6 +277,7 @@ extern "system" {
     fn RegCloseKey(hkey: Handle) -> i32;
 }
 
+const HKEY_CURRENT_USER: Handle = (-2147483647i32 as isize) as Handle;
 const HKEY_LOCAL_MACHINE: Handle = (-2147483646i32 as isize) as Handle;
 const KEY_READ: u32 = 0x20019;
 
@@ -289,43 +290,85 @@ fn from_wide_buf(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..len])
 }
 
-pub fn find_embedded_browser_webview_dll() -> Option<String> {
-    let subkey = to_wide("SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}");
-    let mut hkey: Handle = null_mut();
-    unsafe {
-        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), 0, KEY_READ, &mut hkey) == 0 {
-            let mut loc_buf = [0u16; 260];
-            let mut pv_buf = [0u16; 64];
-            let mut loc_sz = (loc_buf.len() * 2) as u32;
-            let mut pv_sz = (pv_buf.len() * 2) as u32;
-            let loc_name = to_wide("location");
-            let pv_name = to_wide("pv");
-            let r1 = RegQueryValueExW(hkey, loc_name.as_ptr(), null_mut(), null_mut(), loc_buf.as_mut_ptr() as *mut u8, &mut loc_sz);
-            let r2 = RegQueryValueExW(hkey, pv_name.as_ptr(), null_mut(), null_mut(), pv_buf.as_mut_ptr() as *mut u8, &mut pv_sz);
-            RegCloseKey(hkey);
-            if r1 == 0 && r2 == 0 {
-                let loc = from_wide_buf(&loc_buf);
-                let pv = from_wide_buf(&pv_buf);
-                let cand = format!("{}\\{}\\EBWebView\\x64\\EmbeddedBrowserWebView.dll", loc.trim_end_matches('\\'), pv);
-                if Path::new(&cand).exists() {
-                    return Some(cand);
-                }
-            }
+fn parse_ver_tuple(name: &str) -> Option<(u32, u32, u32, u32)> {
+    let mut parts = [0u32; 4];
+    let mut count = 0usize;
+    for tok in name.split('.') {
+        if count >= 4 || tok.is_empty() || !tok.chars().all(|c| c.is_ascii_digit()) {
+            return None;
         }
+        parts[count] = tok.parse::<u32>().ok()?;
+        count += 1;
     }
+    if count >= 2 {
+        Some((parts[0], parts[1], parts[2], parts[3]))
+    } else {
+        None
+    }
+}
 
-    let base = Path::new(r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application");
-    if let Ok(entries) = std::fs::read_dir(base) {
-        for ent in entries.flatten() {
-            if let Some(name) = ent.file_name().to_str() {
-                if name.starts_with(|c: char| c.is_ascii_digit()) {
-                    let cand = ent.path().join("EBWebView").join("x64").join("EmbeddedBrowserWebView.dll");
-                    if cand.exists() {
-                        return Some(cand.to_string_lossy().into_owned());
+pub fn find_embedded_browser_webview_dll() -> Option<String> {
+    let reg_roots = [
+        (HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
+        (HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
+        (HKEY_CURRENT_USER, "Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
+    ];
+    for (hive, key_path) in reg_roots {
+        let subkey = to_wide(key_path);
+        let mut hkey: Handle = null_mut();
+        unsafe {
+            if RegOpenKeyExW(hive, subkey.as_ptr(), 0, KEY_READ, &mut hkey) == 0 {
+                let mut loc_buf = [0u16; 260];
+                let mut pv_buf = [0u16; 64];
+                let mut loc_sz = (loc_buf.len() * 2) as u32;
+                let mut pv_sz = (pv_buf.len() * 2) as u32;
+                let loc_name = to_wide("location");
+                let pv_name = to_wide("pv");
+                let r1 = RegQueryValueExW(hkey, loc_name.as_ptr(), null_mut(), null_mut(), loc_buf.as_mut_ptr() as *mut u8, &mut loc_sz);
+                let r2 = RegQueryValueExW(hkey, pv_name.as_ptr(), null_mut(), null_mut(), pv_buf.as_mut_ptr() as *mut u8, &mut pv_sz);
+                RegCloseKey(hkey);
+                if r1 == 0 && r2 == 0 {
+                    let loc = from_wide_buf(&loc_buf);
+                    let pv = from_wide_buf(&pv_buf);
+                    let cand = format!("{}\\{}\\EBWebView\\x64\\EmbeddedBrowserWebView.dll", loc.trim_end_matches('\\'), pv);
+                    if Path::new(&cand).exists() {
+                        return Some(cand);
                     }
                 }
             }
         }
     }
-    None
+
+    let mut bases = vec![
+        std::path::PathBuf::from(r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application"),
+        std::path::PathBuf::from(r"C:\Program Files\Microsoft\EdgeWebView\Application"),
+    ];
+    if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
+        bases.push(Path::new(&pf86).join("Microsoft").join("EdgeWebView").join("Application"));
+        bases.push(Path::new(&pf86).join("Microsoft").join("Edge").join("Application"));
+    }
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        bases.push(Path::new(&pf).join("Microsoft").join("EdgeWebView").join("Application"));
+    }
+    if let Ok(la) = std::env::var("LOCALAPPDATA") {
+        bases.push(Path::new(&la).join("Microsoft").join("EdgeWebView").join("Application"));
+    }
+
+    let mut cands: Vec<((u32, u32, u32, u32), std::path::PathBuf)> = Vec::new();
+    for base in bases {
+        if let Ok(entries) = std::fs::read_dir(&base) {
+            for ent in entries.flatten() {
+                if let Some(name) = ent.file_name().to_str() {
+                    if let Some(ver) = parse_ver_tuple(name) {
+                        let cand = ent.path().join("EBWebView").join("x64").join("EmbeddedBrowserWebView.dll");
+                        if cand.exists() {
+                            cands.push((ver, cand));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    cands.sort_by(|a, b| b.0.cmp(&a.0));
+    cands.into_iter().next().map(|(_, p)| p.to_string_lossy().into_owned())
 }
