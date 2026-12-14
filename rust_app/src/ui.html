@@ -559,7 +559,7 @@
       <div style="font-size:12px;font-weight:700;margin:4px 0" id="diagTotal">Total Active RAM: --</div>
       <div style="font-size:12px;font-weight:600;color:var(--comp);margin:4px 0" id="diagLaunch">UI Ready Time: --</div>
       <div class="row-between" style="margin-top:8px;padding-bottom:0">
-        <span class="muted" id="updStatus">Version 3.0.1 (GitHub Release source)</span>
+        <span class="muted" id="updStatus">Version 3.0.2 (GitHub Release source)</span>
         <div style="display:flex;gap:6px;align-items:center">
           <button class="btn-primary" id="btnInstallUpd" style="display:none;background:var(--green);color:#041208" onclick="startApplyUpdate()">Install Update</button>
           <button class="btn-primary" id="btnCheckUpd" onclick="post('check_update')">Check for Updates</button>
@@ -569,7 +569,7 @@
   </div>
 
   <div class="footer">
-    <span id="footLeft">Mouse Battery &amp; Control v3.0.1</span>
+    <span id="footLeft">Mouse Battery &amp; Control v3.0.2</span>
     <span id="footRight">Host RAM: --</span>
   </div>
 
@@ -1020,8 +1020,9 @@
     const LL = I18N[lang] || I18N.en;
     const histAll = (state && state.history) || [];
     const lastTs = histAll.length ? histAll[histAll.length - 1].ts_sec : 0;
+    const nowMin = Math.floor(Date.now() / 60000);
     const viewSig = chartView ? `${chartView.min.toFixed(0)}-${chartView.max.toFixed(0)}` : 'full';
-    const sig = `${W}x${H}|${chartRange}|${viewSig}|${histAll.length}|${lastTs}|${lang}|${state ? state.device_name : ''}|${state ? state.resolved_theme : ''}|${state ? state.drain_rate : ''}`;
+    const sig = `${W}x${H}|${chartRange}|${viewSig}|${histAll.length}|${lastTs}|${nowMin}|${lang}|${state ? state.device_name : ''}|${state ? state.resolved_theme : ''}|${state ? state.drain_rate : ''}|${state ? state.battery_pct : ''}|${state ? state.charging : ''}|${state ? state.source : ''}`;
     if (!force && sig === lastChartSig) return;
     lastChartSig = sig;
 
@@ -1040,18 +1041,34 @@
     });
 
     const spanSec = chartRange === '24h' ? 86400 : (chartRange === '7d' ? 7 * 86400 : 30 * 86400);
-    const refNow = Math.max(Date.now() / 1000, lastTs || 0);
-    const cutoff = refNow - spanSec;
-    const pts = histAll.filter(h => h.ts_sec >= cutoff).slice().sort((a, b) => a.ts_sec - b.ts_sec);
+    const nowSec = Date.now() / 1000;
+    const cutoff = nowSec - spanSec;
+    const pts = histAll
+      .filter(h => h.ts_sec >= cutoff && h.ts_sec <= nowSec + 300)
+      .slice()
+      .sort((a, b) => a.ts_sec - b.ts_sec);
+
+    if (state && state.source !== 'History' && typeof state.battery_pct === 'number' && !Number.isNaN(state.battery_pct)) {
+      const livePct = Math.max(0, Math.min(100, state.battery_pct));
+      const liveChg = !!state.charging;
+      const lastPt = pts.length ? pts[pts.length - 1] : null;
+      const needLive = !lastPt
+        || (nowSec - lastPt.ts_sec) > 60
+        || Math.abs(lastPt.pct - livePct) >= 0.5
+        || !!lastPt.charging !== liveChg;
+      if (needLive) {
+        pts.push({ ts_sec: nowSec, pct: livePct, charging: liveChg, isLive: true });
+      }
+    }
 
     const btnReset = document.getElementById('btnResetZoom');
     const spanMetaEl = document.getElementById('chartSpanMeta');
     btnReset.style.display = chartView ? 'inline-block' : 'none';
     btnReset.textContent = LL.resetZoom;
 
-    if (pts.length < 2) {
+    if (pts.length === 0) {
       spanMetaEl.textContent = '';
-      const msg = histAll.length >= 2 ? LL.noRangeSamples : LL.collecting;
+      const msg = histAll.length >= 1 ? LL.noRangeSamples : LL.collecting;
       grid += `<text x="${(L + plotW / 2).toFixed(1)}" y="${(T + plotH / 2).toFixed(1)}" fill="var(--muted)" text-anchor="middle" font-size="11.5">${msg}</text>`;
       baseG.innerHTML = grid;
       hoverG.innerHTML = '';
@@ -1060,16 +1077,30 @@
       return;
     }
 
-    const tFullMin = pts[0].ts_sec;
     const tNow = pts[pts.length - 1].ts_sec;
-    const covSec = Math.max(0, tNow - tFullMin);
-    const covLabel = covSec >= 86400 ? `${(covSec / 86400).toFixed(1)}d` : `${(covSec / 3600).toFixed(1)}h`;
-    spanMetaEl.textContent = `${covLabel} \u2022 ${pts.length} pts`;
-    const drainRate = Math.max(0.1, Number(state && state.drain_rate) || 1.5);
     const lastPct = Math.max(0, Math.min(100, pts[pts.length - 1].pct));
+    const lastChg = !!pts[pts.length - 1].charging;
+    const drainRate = Math.max(0.1, Number(state && state.drain_rate) || 1.5);
     const maxFcH = chartRange === '24h' ? 12 : (chartRange === '7d' ? 72 : 120);
-    const forecastH = Math.max(2, Math.min(lastPct / drainRate, maxFcH));
-    const tFullMax = Math.max(tFullMin + 60, tNow + forecastH * 3600);
+    const forecastH = (!lastChg && lastPct > 0.2) ? Math.max(0.5, Math.min(lastPct / drainRate, maxFcH)) : 0;
+
+    let tFullMin = pts[0].ts_sec;
+    let tFullMax = tNow + forecastH * 3600;
+    if (pts.length === 1) {
+      if (forecastH > 0) {
+        tFullMin = tNow - Math.min(3600, Math.max(600, forecastH * 3600 * 0.2));
+        tFullMax = tNow + forecastH * 3600;
+      } else {
+        tFullMin = tNow - 1800;
+        tFullMax = tNow + 1800;
+      }
+      spanMetaEl.textContent = `${LL.now} \u2022 1 pt`;
+    } else {
+      const covSec = Math.max(0, tNow - tFullMin);
+      const covLabel = covSec >= 86400 ? `${(covSec / 86400).toFixed(1)}d` : `${(covSec / 3600).toFixed(1)}h`;
+      spanMetaEl.textContent = `${covLabel} \u2022 ${pts.length} pts`;
+      tFullMax = Math.max(tFullMin + 60, tFullMax);
+    }
 
     let tViewMin = tFullMin, tViewMax = tFullMax;
     if (chartView) {
@@ -1087,46 +1118,80 @@
     const toX = (ts) => L + ((ts - tViewMin) / tViewSpan) * plotW;
     const toY = (pct) => B - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
 
-    const samplesPerSeg = pts.length > 160 ? 2 : (pts.length > 60 ? 4 : 8);
-    const rawXY = pts.map(p => [toX(p.ts_sec), toY(p.pct), p.pct, p.ts_sec, !!p.charging]);
-    const smooth = monotoneSmooth(rawXY, samplesPerSeg).map(pt => ({
-      x: pt.x, y: Math.max(T, Math.min(B, pt.y)),
-      pct: Math.max(0, Math.min(100, (1 - (Math.max(T, Math.min(B, pt.y)) - T) / plotH) * 100)),
-      ts: pt.ts, chg: pt.chg, orig: pt.orig, isForecast: false
-    }));
+    const GAP_SEC = 12 * 3600;
+    const rawSegments = [];
+    let curSeg = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+      if ((pts[i].ts_sec - pts[i - 1].ts_sec) > GAP_SEC) {
+        rawSegments.push(curSeg);
+        curSeg = [pts[i]];
+      } else {
+        curSeg.push(pts[i]);
+      }
+    }
+    rawSegments.push(curSeg);
 
-    const endPct = Math.max(0, lastPct - drainRate * forecastH);
-    const fx = toX(tFullMax), fy = toY(endPct);
-    const nowPt = smooth[smooth.length - 1];
+    const smoothSegs = rawSegments.map(seg => {
+      if (seg.length === 1) {
+        const p = seg[0];
+        const y = Math.max(T, Math.min(B, toY(p.pct)));
+        return [{ x: toX(p.ts_sec), y, pct: Math.max(0, Math.min(100, p.pct)), ts: p.ts_sec, chg: !!p.charging, orig: 0, isForecast: false }];
+      }
+      const samplesPerSeg = seg.length > 160 ? 2 : (seg.length > 60 ? 4 : 8);
+      const rawXY = seg.map(p => [toX(p.ts_sec), toY(p.pct), p.pct, p.ts_sec, !!p.charging]);
+      return monotoneSmooth(rawXY, samplesPerSeg).map(pt => ({
+        x: pt.x, y: Math.max(T, Math.min(B, pt.y)),
+        pct: Math.max(0, Math.min(100, (1 - (Math.max(T, Math.min(B, pt.y)) - T) / plotH) * 100)),
+        ts: pt.ts, chg: pt.chg, orig: pt.orig, isForecast: false
+      }));
+    });
+
+    const endPct = forecastH > 0 ? Math.max(0, lastPct - drainRate * forecastH) : lastPct;
+    const fx = toX(tNow + forecastH * 3600), fy = toY(endPct);
+    const lastSeg = smoothSegs[smoothSegs.length - 1];
+    const nowPt = lastSeg[lastSeg.length - 1];
 
     let plot = '';
     if (nowPt.x >= L && nowPt.x <= R) {
       plot += `<line x1="${nowPt.x.toFixed(1)}" y1="${T}" x2="${nowPt.x.toFixed(1)}" y2="${B}" stroke="var(--border)" stroke-dasharray="3,3" stroke-width="1"/>`;
     }
 
-    const areaD = `M ${smooth[0].x.toFixed(1)} ${B} ` + smooth.map(c => `L ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ') + ` L ${nowPt.x.toFixed(1)} ${B} Z`;
-    plot += `<path d="${areaD}" fill="url(#chartGrad)"/>`;
-
-    let runCol = null;
-    let runD = '';
-    for (let i = 0; i < smooth.length - 1; i++) {
-      const a = smooth[i], b = smooth[i + 1];
-      const col = (a.chg || b.chg) ? 'var(--accent)' : (a.pct <= 20 ? 'var(--red)' : (a.pct <= 40 ? 'var(--amber)' : 'var(--green)'));
-      if (col !== runCol) {
+    for (let si = 0; si < smoothSegs.length; si++) {
+      const seg = smoothSegs[si];
+      if (si > 0) {
+        const prevEnd = smoothSegs[si - 1][smoothSegs[si - 1].length - 1];
+        const curStart = seg[0];
+        plot += `<line x1="${prevEnd.x.toFixed(1)}" y1="${prevEnd.y.toFixed(1)}" x2="${curStart.x.toFixed(1)}" y2="${curStart.y.toFixed(1)}" stroke="var(--border)" stroke-width="1.2" stroke-dasharray="3,4"/>`;
+      }
+      if (seg.length >= 2) {
+        const areaD = `M ${seg[0].x.toFixed(1)} ${B} ` + seg.map(c => `L ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ') + ` L ${seg[seg.length - 1].x.toFixed(1)} ${B} Z`;
+        plot += `<path d="${areaD}" fill="url(#chartGrad)"/>`;
+        let runCol = null;
+        let runD = '';
+        for (let i = 0; i < seg.length - 1; i++) {
+          const a = seg[i], b = seg[i + 1];
+          const col = (a.chg || b.chg) ? 'var(--accent)' : (a.pct <= 20 ? 'var(--red)' : (a.pct <= 40 ? 'var(--amber)' : 'var(--green)'));
+          if (col !== runCol) {
+            if (runCol !== null) {
+              plot += `<path d="${runD}" fill="none" stroke="${runCol}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+            }
+            runCol = col;
+            runD = `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} L ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+          } else {
+            runD += ` L ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+          }
+        }
         if (runCol !== null) {
           plot += `<path d="${runD}" fill="none" stroke="${runCol}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
         }
-        runCol = col;
-        runD = `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} L ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
-      } else {
-        runD += ` L ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+      } else if (si < smoothSegs.length - 1) {
+        const pt = seg[0];
+        const ptCol = pt.chg ? 'var(--accent)' : (pt.pct <= 20 ? 'var(--red)' : (pt.pct <= 40 ? 'var(--amber)' : 'var(--green)'));
+        plot += `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.2" fill="${ptCol}" stroke="var(--bg)" stroke-width="1.4"/>`;
       }
     }
-    if (runCol !== null) {
-      plot += `<path d="${runD}" fill="none" stroke="${runCol}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
-    }
 
-    if (fx > nowPt.x + 1) {
+    if (forecastH > 0 && fx > nowPt.x + 1) {
       plot += `<line x1="${nowPt.x.toFixed(1)}" y1="${nowPt.y.toFixed(1)}" x2="${fx.toFixed(1)}" y2="${fy.toFixed(1)}" stroke="var(--amber)" stroke-width="2" stroke-dasharray="5,4" stroke-linecap="round"/>`;
       if ((R - nowPt.x) > 54) {
         plot += `<text x="${Math.min(R - 4, nowPt.x + 6).toFixed(1)}" y="${T + 11}" fill="var(--amber)" font-size="10" font-weight="700">${LL.forecast}</text>`;
@@ -1150,7 +1215,17 @@
 
     baseG.innerHTML = grid + `<g clip-path="url(#chartPlotClip)">${plot}</g>` + axisHtml;
 
-    const hoverCurve = smooth.concat([{ x: fx, y: fy, pct: endPct, ts: tFullMax, chg: false, isForecast: true }]);
+    const hoverCurve = [];
+    for (let si = 0; si < smoothSegs.length; si++) {
+      const seg = smoothSegs[si];
+      for (let j = 0; j < seg.length; j++) {
+        const pt = seg[j];
+        hoverCurve.push(si > 0 && j === 0 ? Object.assign({}, pt, { gapBefore: true }) : pt);
+      }
+    }
+    if (forecastH > 0 && fx > nowPt.x + 1) {
+      hoverCurve.push({ x: fx, y: fy, pct: endPct, ts: tNow + forecastH * 3600, chg: false, isForecast: true });
+    }
     chartMeta = { L, R, T, B, w: W, h: H, tFullMin, tFullMax, tViewMin, tViewMax, hoverCurve };
     if (hoverMouseX !== null) renderChartHover(hoverMouseX);
   }
@@ -1159,31 +1234,41 @@
     const hoverG = document.getElementById('chartHover');
     if (!chartMeta || mx === null) { hoverG.innerHTML = ''; return; }
     const { L, R, T, B, hoverCurve } = chartMeta;
-    if (mx < L || mx > R || !hoverCurve || hoverCurve.length < 2) { hoverG.innerHTML = ''; return; }
+    if (mx < L || mx > R || !hoverCurve || hoverCurve.length < 1) { hoverG.innerHTML = ''; return; }
     const xStart = hoverCurve[0].x, xEnd = hoverCurve[hoverCurve.length - 1].x;
-    const nx = Math.max(L, Math.min(R, Math.max(xStart, Math.min(xEnd, mx))));
+    const nxClamp = Math.max(L, Math.min(R, Math.max(xStart, Math.min(xEnd, mx))));
 
+    let nx = nxClamp;
     let ny = hoverCurve[hoverCurve.length - 1].y;
     let npct = hoverCurve[hoverCurve.length - 1].pct;
     let nts = hoverCurve[hoverCurve.length - 1].ts;
     let nchg = hoverCurve[hoverCurve.length - 1].chg;
     let nfc = hoverCurve[hoverCurve.length - 1].isForecast;
 
-    let lo = 0, hi = hoverCurve.length - 2;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      const p1 = hoverCurve[mid], p2 = hoverCurve[mid + 1];
-      if (nx < p1.x) { hi = mid - 1; }
-      else if (nx > p2.x) { lo = mid + 1; }
-      else {
-        const span = p2.x - p1.x;
-        const f = span > 1e-4 ? (nx - p1.x) / span : 0;
-        ny = p1.y + f * (p2.y - p1.y);
-        npct = p1.pct + f * (p2.pct - p1.pct);
-        nts = p1.ts + f * (p2.ts - p1.ts);
-        nchg = f < 0.5 ? p1.chg : p2.chg;
-        nfc = p2.isForecast;
-        break;
+    if (hoverCurve.length === 1) {
+      nx = hoverCurve[0].x;
+    } else {
+      let lo = 0, hi = hoverCurve.length - 2;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const p1 = hoverCurve[mid], p2 = hoverCurve[mid + 1];
+        if (nxClamp < p1.x) { hi = mid - 1; }
+        else if (nxClamp > p2.x) { lo = mid + 1; }
+        else {
+          if (p2.gapBefore) {
+            const pick = (nxClamp - p1.x) <= (p2.x - nxClamp) ? p1 : p2;
+            nx = pick.x; ny = pick.y; npct = pick.pct; nts = pick.ts; nchg = pick.chg; nfc = pick.isForecast;
+          } else {
+            const span = p2.x - p1.x;
+            const f = span > 1e-4 ? (nxClamp - p1.x) / span : 0;
+            ny = p1.y + f * (p2.y - p1.y);
+            npct = p1.pct + f * (p2.pct - p1.pct);
+            nts = p1.ts + f * (p2.ts - p1.ts);
+            nchg = f < 0.5 ? p1.chg : p2.chg;
+            nfc = p2.isForecast;
+          }
+          break;
+        }
       }
     }
 
@@ -1294,7 +1379,7 @@
   function renderAboutModal() {
     const hid = state.hidpp || {};
     document.getElementById('aboutBody').innerHTML = `
-      <div><strong>Version:</strong> v3.0.1</div>
+      <div><strong>Version:</strong> v3.0.2</div>
       <div><strong>Active Mouse:</strong> ${state.device_name} (${state.battery_pct.toFixed(0)}% via ${state.source})</div>
       <div><strong>Firmware:</strong> ${hid.firmware || 'Unknown'} &bull; <strong>HID++ Live:</strong> ${hid.connected ? 'Active' : 'Unavailable'}</div>
       <div style="margin-top:8px"><strong>Architecture Highlights:</strong></div>

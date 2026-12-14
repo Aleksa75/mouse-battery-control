@@ -1256,7 +1256,7 @@ fn handle_web_message(raw_json: &str) {
                 push_state_to_webview(&mut st);
             }
             "refresh" => {
-                refresh_battery_and_eval(&mut st, false, false);
+                refresh_battery_and_eval(&mut st, false, true);
                 st.toast_msg = Some("Refreshed battery status".into());
                 push_state_to_webview(&mut st);
             }
@@ -1805,7 +1805,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                 CMD_TRAY_REFRESH => {
                     APP.with(|cell| {
                         let mut st = cell.borrow_mut();
-                        refresh_battery_and_eval(&mut st, false, false);
+                        refresh_battery_and_eval(&mut st, false, true);
                         if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
                             push_state_to_webview(&mut st);
                         }
@@ -1885,7 +1885,7 @@ fn main() {
         st.start_instant = Some(start_instant);
         st.cfg = load_config();
         st.alert_state = load_state();
-        refresh_battery_and_eval(&mut st, false, false);
+        refresh_battery_and_eval(&mut st, false, true);
     });
 
     let hwnd = unsafe {
@@ -2079,8 +2079,48 @@ mod tests {
 
     #[test]
     fn version_ordering() {
+        assert!(updater::parse_version("v3.0.2") > updater::parse_version("v3.0.1"));
         assert!(updater::parse_version("v3.0.1") > updater::parse_version("3.0.0"));
         assert_eq!(updater::parse_version("3.0.0"), updater::parse_version("v3.0.0"));
+    }
+
+    #[test]
+    fn history_append_records_live_changes_and_skips_offline_fallback() {
+        let tmp = env::temp_dir().join("mbc_rust_hist_append_test.jsonl");
+        let _ = fs::remove_file(&tmp);
+        let mut hist = vec![HistoryRec {
+            ts: "2026-11-21T19:00:00+00:00".into(),
+            ts_sec: monitor::now_epoch_secs() - 20.0 * 86400.0,
+            device: "g502x-plus".into(),
+            pct: 91.0,
+            charging: false,
+            rate_hz: Some(1000),
+            active_s: None,
+        }];
+
+        let mut dev = monitor::DeviceBattery {
+            device: "g502x-plus".into(),
+            display_name: "G502X PLUS".into(),
+            percentage: Some(6.0),
+            is_charging: false,
+            source: "History".into(),
+            connection: "lightspeed".into(),
+            vendor_id: 0x046D,
+            product_id: 0,
+        };
+        assert!(!monitor::append_history_to_path(&tmp, &dev, &mut hist, 30, 1000, 0.0));
+        assert!(!tmp.exists());
+
+        dev.source = "lghub".into();
+        assert!(monitor::append_history_to_path(&tmp, &dev, &mut hist, 30, 1000, 0.0));
+        assert_eq!(hist.last().map(|h| h.pct), Some(6.0));
+        assert!(!monitor::append_history_to_path(&tmp, &dev, &mut hist, 30, 1000, 0.0));
+
+        dev.percentage = Some(5.0);
+        assert!(monitor::append_history_to_path(&tmp, &dev, &mut hist, 30, 1000, 0.0));
+        assert_eq!(hist.last().map(|h| h.pct), Some(5.0));
+
+        let _ = fs::remove_file(&tmp);
     }
 
     #[test]

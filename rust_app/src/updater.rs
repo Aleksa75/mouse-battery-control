@@ -11,7 +11,7 @@ use crate::config::exe_dir;
 use crate::json::parse_json;
 use crate::mouse::to_wide;
 
-pub const APP_VERSION: &str = "3.0.1";
+pub const APP_VERSION: &str = "3.0.2";
 
 const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
 const WINHTTP_FLAG_SECURE: u32 = 0x00800000;

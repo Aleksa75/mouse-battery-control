@@ -9,7 +9,7 @@ use std::ptr::{null, null_mut};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config::{
-    atomic_write_text, exe_dir, history_path, AlertStateEntry, AlertStateMap, AppConfig,
+    atomic_write_text, history_path, AlertStateEntry, AlertStateMap, AppConfig,
 };
 use crate::hidpp::scan_hidpp_batteries;
 use crate::json::{parse_json, JsonVal};
@@ -297,14 +297,7 @@ pub struct HistoryRec {
 }
 
 pub fn ensure_history_seeded() -> PathBuf {
-    let hp = history_path();
-    if !hp.is_file() {
-        let fallback = exe_dir().join("..").join("history.jsonl");
-        if fallback.is_file() {
-            let _ = fs::copy(fallback, &hp);
-        }
-    }
-    hp
+    history_path()
 }
 
 pub fn load_history(max_days: i32) -> Vec<HistoryRec> {
@@ -346,13 +339,17 @@ pub fn load_history(max_days: i32) -> Vec<HistoryRec> {
     out
 }
 
-pub fn append_history_with_status(
+pub fn append_history_to_path(
+    path: &Path,
     device: &DeviceBattery,
     history: &mut Vec<HistoryRec>,
     max_days: i32,
     rate_hz: i32,
     active_seconds: f64,
 ) -> bool {
+    if device.source == "History" {
+        return false;
+    }
     let Some(pct) = device.percentage else {
         return false;
     };
@@ -400,7 +397,17 @@ pub fn append_history_with_status(
         payload.push_str(&JsonVal::Obj(entries).to_compact_string());
         payload.push('\n');
     }
-    atomic_write_text(&history_path(), &payload).is_ok()
+    atomic_write_text(path, &payload).is_ok()
+}
+
+pub fn append_history_with_status(
+    device: &DeviceBattery,
+    history: &mut Vec<HistoryRec>,
+    max_days: i32,
+    rate_hz: i32,
+    active_seconds: f64,
+) -> bool {
+    append_history_to_path(&history_path(), device, history, max_days, rate_hz, active_seconds)
 }
 
 pub fn compute_total_discharge(samples: &[&HistoryRec]) -> f64 {

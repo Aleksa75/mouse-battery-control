@@ -6,7 +6,7 @@
 
 **Know your wireless mouse battery at a glance — right by the Windows clock.**
 
-[Website](https://aleksa75.github.io/mouse-battery-control/) &bull; [Download v3.0.1 (.exe)](https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe) &bull; [All Releases](https://github.com/Aleksa75/mouse-battery-control/releases)
+[Website](https://aleksa75.github.io/mouse-battery-control/) &bull; [Download v3.0.2 (.exe)](https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe) &bull; [All Releases](https://github.com/Aleksa75/mouse-battery-control/releases)
 
 </div>
 
@@ -16,7 +16,7 @@
 
 ## What Is This For?
 
-Wireless mice are great until they die in the middle of a call or game. **Mouse Battery & Control** is an ultra-lightweight, ad-free Windows tray app built in **native Rust + lazy Edge WebView2** (just **586 KB**, ~**2.5 MB** idle private RAM) without installing heavy driver suites:
+Wireless mice are great until they die in the middle of a call or game. **Mouse Battery & Control** is an ultra-lightweight, ad-free Windows tray app built in **native Rust + lazy Edge WebView2** (just **590 KB**, ~**2.5 MB** idle private RAM) without installing heavy driver suites:
 
 - **See your exact battery percentage anytime** in the Windows system tray next to the clock.
 - **Know how much time is actually left** — the app learns from your real active usage instead of guessing wildly.
@@ -32,13 +32,13 @@ Wireless mice are great until they die in the middle of a call or game. **Mouse 
 | **Timely Windows Notifications** | Alerts you at customizable low/critical levels or when remaining charge won't reach your evening cutoff. |
 | **Mouse & Logitech Controls** | Pointer speed, scroll speed, button swap, and auto game acceleration toggle for **any mouse** — plus live DPI, report rate (`125–1000 Hz`), LIGHTSYNC RGB, and onboard profile controls for Logitech HID++ 2.0 mice. Battery tracking works with Logitech wireless mice (G HUB / direct HID++) and Bluetooth/BLE mice exposing the Windows GATT Battery Service; generic wired/USB mice get pointer controls only. |
 | **Themes & Complementary Accents** | Dark, Light, Matrix, and Windows System modes, Windows accent & complementary accent pairing, drag-to-reorder tabs, and full **English / Russian** switch. |
-| **Standalone, Portable & Private** | Single **586 KB** `MouseBatteryControl.exe` with zero temp unpacking or runtime bloat, atomic JSON preference export/import, live memory & idle-time diagnostics, and strictly opt-in online mouse icon lookup (off by default). |
+| **Standalone, Portable & Private** | Single **590 KB** `MouseBatteryControl.exe` with zero temp unpacking or runtime bloat, atomic JSON preference export/import, live memory & idle-time diagnostics, and strictly opt-in online mouse icon lookup (off by default). |
 
 ## How to Download & Install (15 Seconds)
 
 No installer wizard, ZIP extraction, or Python/runtime setup needed:
 
-1. **Download** [`MouseBatteryControl.exe`](https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe) (**586 KB**) and [`SHA256SUMS.txt`](https://github.com/Aleksa75/mouse-battery-control/releases/latest) from the [Latest Release](https://github.com/Aleksa75/mouse-battery-control/releases/latest).
+1. **Download** [`MouseBatteryControl.exe`](https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe) (**590 KB**) and [`SHA256SUMS.txt`](https://github.com/Aleksa75/mouse-battery-control/releases/latest) from the [Latest Release](https://github.com/Aleksa75/mouse-battery-control/releases/latest).
 2. **Verify & Place:** Optional (recommended before running): verify the binary checksum with `Get-FileHash MouseBatteryControl.exe -Algorithm SHA256` against `SHA256SUMS.txt`. Move `MouseBatteryControl.exe` into a permanent folder such as `Documents\MouseBatteryControl` (where it stores `config.json` and `history.jsonl`).
 3. **Double-click `MouseBatteryControl.exe`** to start quietly in the system tray (~2.5 MB RAM); click the tray icon anytime to open the centered dashboard. Closing the window minimizes back to the tray and unloads the UI renderer automatically.
 4. *(Optional)* Open **Notifications** &rarr; turn on **Start with Windows** so it starts automatically when you turn on your PC.
@@ -53,9 +53,9 @@ Automatic background update checking against **GitHub Releases** (`github:Aleksa
 ---
 
 <details>
-<summary><strong>For Developers: Build v3.0.1 (Rust) or Legacy Python from Source</strong></summary>
+<summary><strong>For Developers: Build v3.0.2 (Rust) or Legacy Python from Source</strong></summary>
 
-### Build Native Rust v3.0.1 Binary (`rust_app/`)
+### Build Native Rust v3.0.2 Binary (`rust_app/`)
 
 Requires **Windows 10 / 11 (64-bit)**, **Visual Studio Build Tools (`vcvars64.bat`)**, and **`rustc` (Edition 2021)** — zero external Cargo crate dependencies:
 
