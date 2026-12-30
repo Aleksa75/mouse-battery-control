@@ -521,6 +521,10 @@ impl Drop for HidppController {
 }
 
 impl HidppController {
+    pub fn is_connected(&self) -> bool {
+        self.handle.is_some()
+    }
+
     pub fn close(&mut self) {
         if let Some(h) = self.handle.take() {
             unsafe { CloseHandle(h); }
@@ -533,31 +537,41 @@ impl HidppController {
             let Some(h) = open_overlapped_rw(&info.path_w) else {
                 continue;
             };
+            let mut iface_alive = false;
             for &idx in &[0x01u8, 0xFF, 0x02] {
-                if let Some(dr) = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_ADJUSTABLE_DPI >> 8) as u8, FEAT_ADJUSTABLE_DPI as u8], 120) {
+                let (dr_opt, saw_hidpp) = hidpp_request_probe(
+                    h,
+                    idx,
+                    0x00,
+                    0x00,
+                    &[(FEAT_ADJUSTABLE_DPI >> 8) as u8, FEAT_ADJUSTABLE_DPI as u8],
+                    45,
+                );
+                iface_alive |= saw_hidpp;
+                if let Some(dr) = dr_opt {
                     if dr[4] != 0 {
                         self.handle = Some(h);
                         self.dev_idx = idx;
                         self.dpi_feat = Some(dr[4]);
-                        self.rate_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_REPORT_RATE >> 8) as u8, FEAT_REPORT_RATE as u8], 120)
+                        self.rate_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_REPORT_RATE >> 8) as u8, FEAT_REPORT_RATE as u8], 45)
                             .and_then(|r| if r[4] != 0 { Some(r[4]) } else { None });
-                        self.rgb_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_RGB_EFFECTS >> 8) as u8, FEAT_RGB_EFFECTS as u8], 120)
+                        self.rgb_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_RGB_EFFECTS >> 8) as u8, FEAT_RGB_EFFECTS as u8], 45)
                             .and_then(|r| if r[4] != 0 { Some(r[4]) } else { None });
                         self.rgb_clusters = 0;
                         if let Some(rf) = self.rgb_feat {
-                            if let Some(ci) = hidpp_request(h, idx, rf, 0x00, &[], 120) {
+                            if let Some(ci) = hidpp_request(h, idx, rf, 0x00, &[], 45) {
                                 self.rgb_clusters = ci[4].min(4);
                             }
                         }
-                        self.fw_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_FW_VERSION >> 8) as u8, FEAT_FW_VERSION as u8], 120)
+                        self.fw_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_FW_VERSION >> 8) as u8, FEAT_FW_VERSION as u8], 45)
                             .and_then(|r| if r[4] != 0 { Some(r[4]) } else { None });
-                        self.perkey_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_PERKEY_LIGHTING >> 8) as u8, FEAT_PERKEY_LIGHTING as u8], 120)
+                        self.perkey_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_PERKEY_LIGHTING >> 8) as u8, FEAT_PERKEY_LIGHTING as u8], 45)
                             .and_then(|r| if r[4] != 0 { Some(r[4]) } else { None });
-                        self.onboard_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_ONBOARD_PROFILES >> 8) as u8, FEAT_ONBOARD_PROFILES as u8], 120)
+                        self.onboard_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_ONBOARD_PROFILES >> 8) as u8, FEAT_ONBOARD_PROFILES as u8], 45)
                             .and_then(|r| if r[4] != 0 { Some(r[4]) } else { None });
                         self.profile_count = 5;
                         if let Some(ob) = self.onboard_feat {
-                            if let Some(desc) = hidpp_request(h, idx, ob, 0x00, &[], 120) {
+                            if let Some(desc) = hidpp_request(h, idx, ob, 0x00, &[], 45) {
                                 if (1..=5).contains(&desc[7]) {
                                     self.profile_count = desc[7] as i32;
                                 }
@@ -566,6 +580,9 @@ impl HidppController {
                         self.fast_poll_fails = 0;
                         return true;
                     }
+                }
+                if !iface_alive && idx == 0xFF {
+                    break;
                 }
             }
             unsafe { CloseHandle(h); }

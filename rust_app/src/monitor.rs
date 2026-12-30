@@ -5,7 +5,6 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::ptr::{null, null_mut};
-use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config::{
@@ -750,6 +749,7 @@ pub struct EvalResult {
     pub evening_status: String, // "charging" | "wont_last" | "will_last"
     pub reason: Option<String>,
     pub notified: bool,
+    pub toast_alert: Option<(String, String, String)>,
     pub health: BatteryHealth,
     pub recent_sessions: Vec<DischargeSession>,
 }
@@ -811,6 +811,7 @@ pub fn evaluate_device_at_hour(
             evening_status: "unknown".into(),
             reason: None,
             notified: false,
+            toast_alert: None,
             health,
             recent_sessions,
         };
@@ -851,6 +852,7 @@ pub fn evaluate_device_at_hour(
     };
 
     let mut notified = false;
+    let mut toast_alert: Option<(String, String, String)> = None;
     if send_alerts && cfg.notifications_enabled {
         if let Some(ref rsn) = reason {
             let now_s = now_epoch_secs();
@@ -876,10 +878,7 @@ pub fn evaluate_device_at_hour(
                 };
                 let line1 = format!("{}: ~{} left", dev.display_name, time_left_str);
                 let line2 = format!("Usage rate: {:.1}%/hr ({})", drain_rate, if is_learned { "learned" } else { "est." });
-                let sound = cfg.notification_sound.clone();
-                thread::spawn(move || {
-                    let _ = send_windows_toast(&title, &line1, &line2, &sound);
-                });
+                toast_alert = Some((title, line1, line2));
                 notified = true;
                 let entry = AlertStateEntry {
                     last_notified_ts: now_s,
@@ -911,6 +910,7 @@ pub fn evaluate_device_at_hour(
         evening_status,
         reason,
         notified,
+        toast_alert,
         health,
         recent_sessions,
     }

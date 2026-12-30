@@ -74,6 +74,7 @@ const WM_APP_UPDATE_CHECK_DONE: u32 = 0x8004;
 const WM_APP_UPDATE_APPLY_DONE: u32 = 0x8005;
 const WM_APP_FALLBACK_BALLOON: u32 = 0x8006;
 const WM_APP_HID_SCAN_DONE: u32 = 0x8007;
+const WM_APP_HID_SNAP_READY: u32 = 0x8008;
 
 static WM_TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static WINDOW_DPI: AtomicU32 = AtomicU32::new(96);
@@ -347,6 +348,8 @@ struct AppState {
     active_dev: DeviceBattery,
     cached_icon_slug: String,
     cached_icon_url: String,
+    cached_conn_str: String,
+    cached_conn_charging: Option<bool>,
     hidpp: HidppController,
     hid_snap: HidppSnapshot,
 
@@ -421,6 +424,8 @@ impl Default for AppState {
             },
             cached_icon_slug: String::new(),
             cached_icon_url: String::new(),
+            cached_conn_str: "Not Connected".into(),
+            cached_conn_charging: None,
             hidpp: HidppController::default(),
             hid_snap: HidppSnapshot::default(),
             drain_rate: 1.5,
@@ -484,6 +489,33 @@ static UPDATE_APPLY_RESULT: Mutex<Option<Result<String, String>>> = Mutex::new(N
 static FALLBACK_BALLOON_DATA: Mutex<Option<(String, String)>> = Mutex::new(None);
 static HID_SCAN_RESULT: Mutex<Option<Vec<DeviceBattery>>> = Mutex::new(None);
 static HID_SCAN_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static HID_SNAP_RESULT: Mutex<Option<HidppSnapshot>> = Mutex::new(None);
+static HID_SNAP_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+fn spawn_async_hid_snapshot(hwnd: Hwnd) {
+    if HID_SNAP_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    let hwnd_val = hwnd as usize;
+    thread::spawn(move || {
+        let mut ctrl = HidppController::default();
+        let snap = ctrl.read_snapshot();
+        drop(ctrl);
+        if let Ok(mut guard) = HID_SNAP_RESULT.lock() {
+            *guard = Some(snap);
+        }
+        HID_SNAP_IN_FLIGHT.store(false, Ordering::Release);
+        unsafe {
+            let target = hwnd_val as Hwnd;
+            if !target.is_null() && IsWindow(target) != 0 {
+                PostMessageW(target, WM_APP_HID_SNAP_READY, 0, 0);
+            }
+        }
+    });
+}
 
 fn spawn_async_hid_battery_scan(hwnd: Hwnd) {
     if HID_SCAN_IN_FLIGHT
@@ -876,11 +908,33 @@ fn eval_and_sync_state(st: &mut AppState, send_alerts: bool, save_history_sample
     if ev.notified {
         save_state(&st.alert_state);
     }
+    if let Some((title, line1, line2)) = ev.toast_alert {
+        let hwnd_val = st.hwnd as usize;
+        let sound = st.cfg.notification_sound.clone();
+        thread::spawn(move || {
+            if !send_windows_toast(&title, &line1, &line2, &sound) {
+                if let Ok(mut guard) = FALLBACK_BALLOON_DATA.lock() {
+                    *guard = Some((title, line1));
+                }
+                unsafe {
+                    let target = hwnd_val as Hwnd;
+                    if !target.is_null() && IsWindow(target) != 0 {
+                        PostMessageW(target, WM_APP_FALLBACK_BALLOON, 0, 0);
+                    }
+                }
+            }
+        });
+    }
+
+    if st.active_dev.percentage.is_none() || st.active_dev.source == "None" {
+        st.cached_conn_str = "Not Connected".into();
+        st.cached_conn_charging = None;
+    } else if st.cached_conn_charging != Some(st.active_dev.is_charging) || st.cached_conn_str.is_empty() {
+        st.cached_conn_str = detect_connection_type(st.active_dev.is_charging).1;
+        st.cached_conn_charging = Some(st.active_dev.is_charging);
+    }
 
     read_os_mouse_state(st);
-    if st.smoke_test || (!st.hwnd.is_null() && unsafe { IsWindowVisible(st.hwnd) != 0 } && !st.wv2_view.is_null()) {
-        measure_memory(st);
-    }
     sync_tray_icon(st, false);
 }
 
@@ -1099,11 +1153,7 @@ fn build_ui_state_json(st: &mut AppState) -> String {
         ("has_rgb".into(), JsonVal::Bool(st.hid_snap.has_rgb)),
     ]);
 
-    let conn_str = if st.active_dev.percentage.is_none() || st.active_dev.source == "None" {
-        "Not Connected".into()
-    } else {
-        detect_connection_type(st.active_dev.is_charging).1
-    };
+    let conn_str = st.cached_conn_str.clone();
     let win_acc = read_windows_accent_hex()
         .map(JsonVal::Str)
         .unwrap_or(JsonVal::Null);
@@ -1432,16 +1482,18 @@ fn handle_web_message(raw_json: &str) {
                     }
                     st.launch_captured = true;
                 }
-                if !st.smoke_test && !st.hid_snap.connected {
-                    st.hid_snap = st.hidpp.read_snapshot();
-                }
+                let hwnd = st.hwnd;
+                let need_snap = !st.smoke_test && !st.hid_snap.connected;
                 push_state_to_webview(&mut st);
+                if need_snap {
+                    spawn_async_hid_snapshot(hwnd);
+                }
             }
             "refresh" => {
                 let hwnd = st.hwnd;
                 refresh_battery_and_eval(&mut st, false, true, true, false);
                 if !st.smoke_test {
-                    st.hid_snap = st.hidpp.read_snapshot();
+                    spawn_async_hid_snapshot(hwnd);
                     spawn_async_hid_battery_scan(hwnd);
                 }
                 st.toast_msg = Some("Refreshed battery status".into());
@@ -2093,6 +2145,21 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
             }
             0
         }
+        WM_APP_HID_SNAP_READY => {
+            if let Some(snap) = HID_SNAP_RESULT.lock().ok().and_then(|mut g| g.take()) {
+                APP.with(|cell| {
+                    let mut st = cell.borrow_mut();
+                    st.hid_snap = snap;
+                    if st.hid_snap.connected && !st.hidpp.is_connected() {
+                        let _ = st.hidpp.connect();
+                    }
+                    if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
+                        push_state_to_webview(&mut st);
+                    }
+                });
+            }
+            0
+        }
         WM_COMMAND => {
             let cmd = wp & 0xFFFF;
             match cmd {
@@ -2106,7 +2173,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                         let mut st = cell.borrow_mut();
                         refresh_battery_and_eval(&mut st, false, true, true, false);
                         if !st.smoke_test {
-                            st.hid_snap = st.hidpp.read_snapshot();
+                            spawn_async_hid_snapshot(hwnd);
                             spawn_async_hid_battery_scan(hwnd);
                         }
                         if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
@@ -2422,11 +2489,41 @@ mod tests {
 
     #[test]
     fn version_ordering() {
+        assert!(updater::parse_version("v3.0.5") > updater::parse_version("v3.0.4"));
         assert!(updater::parse_version("v3.0.4") > updater::parse_version("v3.0.3"));
         assert!(updater::parse_version("v3.0.3") > updater::parse_version("v3.0.2"));
         assert!(updater::parse_version("v3.0.2") > updater::parse_version("v3.0.1"));
         assert!(updater::parse_version("v3.0.1") > updater::parse_version("3.0.0"));
         assert_eq!(updater::parse_version("3.0.0"), updater::parse_version("v3.0.0"));
+    }
+
+    #[test]
+    fn alert_eval_returns_toast_payload_with_cooldown() {
+        let mut cfg = AppConfig::default();
+        cfg.notifications_enabled = true;
+        cfg.low_battery_threshold = 20.0;
+        cfg.critical_battery_threshold = 10.0;
+        cfg.cooldown_minutes = 60;
+        let mut alerts = Vec::new();
+        let dev = DeviceBattery {
+            device: "g502x-plus".into(),
+            display_name: "G502X PLUS".into(),
+            percentage: Some(15.0),
+            is_charging: false,
+            source: "lghub".into(),
+            connection: "LIGHTSPEED".into(),
+            vendor_id: 0x046D,
+            product_id: 0,
+        };
+        let ev1 = monitor::evaluate_device_at_hour(&dev, &cfg, &[], &mut alerts, Some(1000), true, 12.0);
+        assert!(ev1.notified);
+        assert!(ev1.toast_alert.is_some());
+        let (title, _, _) = ev1.toast_alert.unwrap();
+        assert!(title.contains("15%"));
+
+        let ev2 = monitor::evaluate_device_at_hour(&dev, &cfg, &[], &mut alerts, Some(1000), true, 12.0);
+        assert!(!ev2.notified);
+        assert!(ev2.toast_alert.is_none());
     }
 
     #[test]

@@ -11,7 +11,7 @@ use crate::config::exe_dir;
 use crate::json::parse_json;
 use crate::mouse::to_wide;
 
-pub const APP_VERSION: &str = "3.0.4";
+pub const APP_VERSION: &str = "3.0.5";
 
 const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
 const WINHTTP_FLAG_SECURE: u32 = 0x00800000;
@@ -195,11 +195,14 @@ fn https_get(host: &str, path: &str, accept: &str, max_bytes: usize) -> Result<V
                         }
                         let mut chunk = vec![0u8; avail as usize];
                         let mut read_n = 0u32;
-                        if WinHttpReadData(req, chunk.as_mut_ptr(), avail, &mut read_n) != 0 && read_n > 0 {
-                            body.extend_from_slice(&chunk[..read_n as usize]);
-                        } else {
+                        if WinHttpReadData(req, chunk.as_mut_ptr(), avail, &mut read_n) == 0 {
+                            err_msg = Some("Connection interrupted while downloading.".into());
                             break;
                         }
+                        if read_n == 0 {
+                            break;
+                        }
+                        body.extend_from_slice(&chunk[..read_n as usize]);
                     }
                     if let Some(m) = err_msg { Err(m) } else { Ok(body) }
                 }
