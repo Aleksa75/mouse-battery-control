@@ -365,6 +365,8 @@ struct AppState {
     recent_sessions: Vec<DischargeSession>,
     pending_active_secs: f64,
     last_game_accel_state: Option<bool>,
+    last_battery_bar_key: Option<(i32, bool)>,
+    was_idle_for_rgb: bool,
     tick_counter: u32,
 
     // Diagnostics & OS state
@@ -448,6 +450,8 @@ impl Default for AppState {
             recent_sessions: Vec::new(),
             pending_active_secs: 0.0,
             last_game_accel_state: None,
+            last_battery_bar_key: None,
+            was_idle_for_rgb: false,
             tick_counter: 0,
             pointer_speed: 10,
             scroll_lines: 3,
@@ -1151,6 +1155,8 @@ fn build_ui_state_json(st: &mut AppState) -> String {
         ),
         ("profile_count".into(), JsonVal::Num(st.hid_snap.profile_count.max(1) as f64)),
         ("has_rgb".into(), JsonVal::Bool(st.hid_snap.has_rgb)),
+        ("has_perkey_rgb".into(), JsonVal::Bool(st.hid_snap.has_perkey_rgb)),
+        ("perkey_zone_count".into(), JsonVal::Num(st.hid_snap.perkey_zone_count as f64)),
     ]);
 
     let conn_str = st.cached_conn_str.clone();
@@ -1250,6 +1256,52 @@ fn reset_poll_timer(st: &AppState) {
         unsafe {
             KillTimer(st.hwnd, TIMER_POLL);
             SetTimer(st.hwnd, TIMER_POLL, ms, null());
+        }
+    }
+}
+
+fn parse_hex_rgb(hex: &str) -> [u8; 3] {
+    let clean = hex.trim().trim_start_matches('#');
+    let rgb = u32::from_str_radix(clean, 16).unwrap_or(0x38BDF8);
+    [((rgb >> 16) & 0xFF) as u8, ((rgb >> 8) & 0xFF) as u8, (rgb & 0xFF) as u8]
+}
+
+fn apply_configured_rgb_strip(st: &mut AppState) -> (bool, String) {
+    let is_battery = st.cfg.rgb_strip_preset == "Battery";
+    let colors: Vec<[u8; 3]> = if is_battery {
+        let pct = st.active_dev.percentage.unwrap_or(50.0);
+        let chg = st.active_dev.is_charging;
+        st.last_battery_bar_key = Some((pct.round() as i32, chg));
+        hidpp::compute_battery_bar_colors(pct, chg).to_vec()
+    } else {
+        let mut out = Vec::with_capacity(8);
+        for i in 0..8 {
+            let hx = st.cfg.rgb_strip_colors.get(i).map(String::as_str).unwrap_or("#38BDF8");
+            out.push(parse_hex_rgb(hx));
+        }
+        out
+    };
+    let (ok, msg) = st.hidpp.set_rgb_per_led(&colors);
+    if ok && is_battery {
+        let pct = st.active_dev.percentage.unwrap_or(0.0).round() as i32;
+        (true, format!("Battery Bar applied ({}%{})", pct, if st.active_dev.is_charging { ", charging" } else { "" }))
+    } else {
+        (ok, msg)
+    }
+}
+
+fn maybe_update_battery_bar_rgb(st: &mut AppState) {
+    if st.smoke_test
+        || st.cfg.rgb_mode != "Strip"
+        || !st.hid_snap.has_perkey_rgb
+        || st.cfg.rgb_strip_preset != "Battery"
+    {
+        return;
+    }
+    if let Some(p) = st.active_dev.percentage {
+        let key = (p.round() as i32, st.active_dev.is_charging);
+        if st.last_battery_bar_key != Some(key) {
+            let _ = apply_configured_rgb_strip(st);
         }
     }
 }
@@ -1689,10 +1741,44 @@ fn handle_web_message(raw_json: &str) {
                 }
             }
             "hid_rgb" => {
-                let mode = msg.get("mode").and_then(|v| v.as_str()).unwrap_or("Fixed");
-                let hex = msg.get("color").and_then(|v| v.as_str()).unwrap_or("#38BDF8").trim_start_matches('#');
-                let rgb = u32::from_str_radix(hex, 16).unwrap_or(0x38BDF8);
-                let (_ok, diag) = st.hidpp.set_rgb_mode(mode, ((rgb >> 16) & 0xFF) as u8, ((rgb >> 8) & 0xFF) as u8, (rgb & 0xFF) as u8);
+                let mode = msg.get("mode").and_then(|v| v.as_str()).unwrap_or(&st.cfg.rgb_mode).to_string();
+                if config::VALID_RGB_MODES.contains(&mode.as_str()) {
+                    st.cfg.rgb_mode = mode.clone();
+                }
+                if let Some(hex_s) = msg.get("color").and_then(|v| v.as_str()) {
+                    if config::is_valid_hex_color(hex_s) {
+                        st.cfg.rgb_color = hex_s.to_ascii_uppercase();
+                    }
+                }
+                if let Some(preset_s) = msg.get("preset").and_then(|v| v.as_str()) {
+                    if config::VALID_RGB_STRIP_PRESETS.contains(&preset_s) {
+                        st.cfg.rgb_strip_preset = preset_s.to_string();
+                    }
+                }
+                if let Some(arr) = msg.get("strip_colors").and_then(|v| v.as_arr()) {
+                    let mut parsed = Vec::with_capacity(8);
+                    for item in arr.iter().take(8) {
+                        if let Some(s) = item.as_str() {
+                            if config::is_valid_hex_color(s) {
+                                parsed.push(s.to_ascii_uppercase());
+                            }
+                        }
+                    }
+                    if parsed.len() == 8 {
+                        st.cfg.rgb_strip_colors = parsed;
+                    }
+                }
+                save_config(&st.cfg);
+
+                let (_ok, diag) = if st.cfg.rgb_mode == "Strip" {
+                    st.last_battery_bar_key = None;
+                    apply_configured_rgb_strip(&mut st)
+                } else {
+                    st.last_battery_bar_key = None;
+                    let [r, g, b] = parse_hex_rgb(&st.cfg.rgb_color);
+                    let mode_str = st.cfg.rgb_mode.clone();
+                    st.hidpp.set_rgb_mode(&mode_str, r, g, b)
+                };
                 st.toast_msg = Some(diag);
                 push_state_to_webview(&mut st);
             }
@@ -1979,6 +2065,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                             st.last_game_accel_state = Some(desired_accel);
                         }
                     }
+                    if !st.smoke_test && st.cfg.rgb_mode == "Strip" && st.hid_snap.has_perkey_rgb {
+                        if st.idle_seconds >= 65.0 {
+                            st.was_idle_for_rgb = true;
+                        } else if st.was_idle_for_rgb && st.idle_seconds < 5.0 {
+                            st.was_idle_for_rgb = false;
+                            let _ = apply_configured_rgb_strip(&mut st);
+                        }
+                    }
                     if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
                         if st.tick_counter % 5 == 0 {
                             measure_memory(&mut st);
@@ -2008,6 +2102,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                     }
                 } else if wp == TIMER_POLL {
                     refresh_battery_and_eval(&mut st, true, true, true, false);
+                    maybe_update_battery_bar_rgb(&mut st);
                     if st.devices.is_empty() {
                         spawn_async_hid_battery_scan(hwnd);
                     }
@@ -2153,6 +2248,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                     if st.hid_snap.connected && !st.hidpp.is_connected() {
                         let _ = st.hidpp.connect();
                     }
+                    maybe_update_battery_bar_rgb(&mut st);
                     if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
                         push_state_to_webview(&mut st);
                     }
@@ -2796,5 +2892,81 @@ mod tests {
         assert!(tgt.join(".migrated_dirs").is_file());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn hidpp_8071_effect_payload_encoding() {
+        let off = hidpp::build_8071_effect_params(0, 0, 0x0000, 0xFF, 0x00, 0x00, 0, 100, true);
+        assert_eq!(off[0], 0);
+        assert_eq!(off[1], 0);
+        assert_eq!(off[12], 1);
+
+        let st_red = hidpp::build_8071_effect_params(0, 1, 0x0001, 0xFF, 0x00, 0x00, 0, 100, true);
+        assert_eq!(&st_red[0..6], &[0, 1, 0xFF, 0x00, 0x00, 0x02]);
+        assert_eq!(st_red[12], 1);
+
+        let st_blk = hidpp::build_8071_effect_params(0, 1, 0x0001, 0, 0, 0, 0, 100, true);
+        assert_eq!(st_blk[5], 0x00);
+
+        let br = hidpp::build_8071_effect_params(0, 2, 0x000A, 0x00, 0x80, 0xFF, 3000, 100, true);
+        assert_eq!(&br[0..9], &[0, 2, 0x00, 0x80, 0xFF, 0x0B, 0xB8, 0x00, 0x64]);
+        assert_eq!(br[12], 1);
+
+        let cyc = hidpp::build_8071_effect_params(0, 3, 0x0003, 0, 0, 0, 5000, 100, true);
+        assert_eq!(&cyc[7..10], &[0x13, 0x88, 0x64]);
+        assert_eq!(cyc[12], 1);
+
+        let cyc_sat = hidpp::build_8071_effect_params(0, 3, 0x0015, 0, 0, 0, 5000, 80, true);
+        assert_eq!(cyc_sat[3], 0xFF);
+        assert_eq!(&cyc_sat[8..11], &[0x13, 0x88, 80]);
+        assert_eq!(cyc_sat[12], 1);
+    }
+
+    #[test]
+    fn hidpp_8081_bitmap_and_battery_bar_mapping() {
+        let mut bm = [0u8; 14];
+        bm[0] = 0xFF;
+        bm[1] = 0x01;
+        // Skip zone 0 on page 0 -> should yield 1..=8
+        assert_eq!(hidpp::parse_8081_bitmap_page(0, &bm), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(hidpp::G502X_VISUAL_TO_ZONE, [3, 4, 5, 6, 7, 2, 8, 1]);
+
+        let low = hidpp::compute_battery_bar_colors(10.0, false);
+        assert_eq!(low[0], [255, 32, 32]);
+        assert_eq!(low[1], [0, 0, 0]);
+
+        let mid = hidpp::compute_battery_bar_colors(30.0, false);
+        assert_eq!(mid[0], [255, 165, 0]);
+        assert_eq!(mid[2], [255, 165, 0]);
+        assert_eq!(mid[3], [0, 0, 0]);
+
+        let high = hidpp::compute_battery_bar_colors(100.0, false);
+        assert!(high.iter().all(|&c| c == [34, 215, 96]));
+
+        let chg = hidpp::compute_battery_bar_colors(50.0, true);
+        assert_eq!(chg[0], [0, 200, 255]);
+        assert_eq!(chg[3], [110, 235, 255]);
+        assert_eq!(chg[4], [0, 0, 0]);
+    }
+
+    #[test]
+    fn config_persists_rgb_mode_and_strip_colors() {
+        let base = AppConfig::default();
+        assert_eq!(base.rgb_mode, "Fixed");
+        assert_eq!(base.rgb_color, "#38BDF8");
+        assert_eq!(base.rgb_strip_colors.len(), 8);
+
+        let raw = parse_json(
+            "{\"rgb_mode\":\"Strip\",\"rgb_color\":\"#ff0080\",\"rgb_strip_preset\":\"Battery\",\
+              \"rgb_strip_colors\":[\"#ff0000\",\"#ff8800\",\"#ffff00\",\"#00ff00\",\"#00ffff\",\"#0088ff\",\"#8800ff\",\"#ff00ff\"]}"
+        ).unwrap();
+        let cfg = validate_config(&raw, &base, true).expect("valid rgb config");
+        assert_eq!(cfg.rgb_mode, "Strip");
+        assert_eq!(cfg.rgb_color, "#FF0080");
+        assert_eq!(cfg.rgb_strip_preset, "Battery");
+        assert_eq!(cfg.rgb_strip_colors[0], "#FF0000");
+
+        let bad = parse_json("{\"rgb_color\":\"not-a-color\"}").unwrap();
+        assert!(validate_config(&bad, &base, true).is_err());
     }
 }

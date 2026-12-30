@@ -75,10 +75,10 @@
     flex-direction: column;
     gap: 10px;
   }
-  .header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; position: relative; }
-  .hdr-left { min-width: 0; }
-  .title { font-size: 18px; font-weight: 700; line-height: 1.2; white-space: nowrap; cursor: pointer; display: inline-block; }
-  .dev-wrap { position: relative; display: inline-block; margin-top: 6px; }
+  .header { display: flex; align-items: center; justify-content: space-between; gap: 12px; position: relative; }
+  .hdr-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+  .title { font-size: 17.5px; font-weight: 700; line-height: 1.2; white-space: nowrap; cursor: pointer; display: inline-block; }
+  .dev-wrap { position: relative; display: inline-block; }
   .dev-pill {
     display: inline-flex; align-items: center; gap: 7px;
     padding: 4px 10px; border-radius: 9px; background: var(--card); border: 1px solid var(--border);
@@ -124,8 +124,9 @@
   }
   .tabs button {
     border: 0; background: transparent; color: var(--muted);
-    font-size: 12.5px; font-weight: 600; padding: 7px 4px; border-radius: 8px; cursor: grab;
+    font-size: 12.5px; font-weight: 600; padding: 7px 4px; border-radius: 8px; cursor: pointer;
   }
+  .tabs button:active { cursor: grabbing; }
   .tabs button.active { background: var(--seg-sel); color: var(--fg); }
 
   .panel { display: none; flex: 1; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; padding-right: 2px; }
@@ -204,8 +205,46 @@
     background: var(--card-alt); color: var(--fg); font-size: 11.5px; font-weight: 700; cursor: pointer;
   }
   .dpi-chip.active { background: var(--comp-soft); border-color: var(--comp); color: var(--comp); }
-  .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--border); cursor: pointer; }
-  .swatch.active { border-color: var(--fg); transform: scale(1.1); }
+  .swatch { width: 23px; height: 23px; border-radius: 50%; border: 2px solid var(--border); cursor: pointer; transition: transform 0.12s, border-color 0.12s; padding: 0; }
+  .swatch:hover { transform: scale(1.08); }
+  .swatch.active { border-color: var(--fg); transform: scale(1.12); box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--accent); }
+  .color-pick-wrap {
+    position: relative; width: 23px; height: 23px; border-radius: 50%; flex-shrink: 0;
+    background: conic-gradient(#EF4444, #F59E0B, #22C55E, #06B6D4, #3B82F6, #A855F7, #EF4444);
+    padding: 2px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .color-pick-wrap input[type=color] {
+    width: 100%; height: 100%; border: 0; padding: 0; margin: 0; border-radius: 50%;
+    cursor: pointer; background: transparent; -webkit-appearance: none; appearance: none;
+  }
+  .color-pick-wrap input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+  .color-pick-wrap input[type=color]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+  .dpi-slider-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .dpi-slider-row input[type=range] { flex: 1; }
+  .strip-tray {
+    background: #090C12; border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 12px 10px; margin-top: 10px;
+  }
+  .strip-bar { display: flex; align-items: center; gap: 7px; }
+  .strip-div { width: 1.5px; height: 22px; background: rgba(148,163,184,0.28); border-radius: 2px; margin: 0 2px; flex-shrink: 0; }
+  .led-seg {
+    flex: 1; height: 18px; border-radius: 9px; border: 1.5px solid rgba(255,255,255,0.16);
+    cursor: pointer; transition: transform 0.12s ease, box-shadow 0.16s ease, border-color 0.12s ease;
+    position: relative; padding: 0;
+  }
+  .led-seg:hover { transform: translateY(-1px); }
+  .led-seg.selected { border-color: #FFFFFF; transform: translateY(-1.5px) scaleY(1.1); }
+  .strip-labels { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: 6px; padding: 0 2px; letter-spacing: 0.2px; }
+  .strip-presets { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .preset-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .strip-preset-btn {
+    padding: 4px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card-alt); color: var(--fg); font-size: 11px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .strip-preset-btn:hover { border-color: var(--accent); }
+  .strip-preset-btn.active { background: var(--comp-soft); border-color: var(--comp); color: var(--comp); }
+  .mini-grad { width: 16px; height: 6px; border-radius: 4px; display: inline-block; }
   .game-chip {
     display: inline-flex; align-items: center; gap: 5px;
     padding: 3px 8px; border-radius: 7px; background: var(--card-alt);
@@ -461,8 +500,15 @@
             <span id="vDpi" style="color:var(--comp)">--</span>
           </div>
           <div class="dpi-row" id="dpiRow"></div>
+          <div class="dpi-slider-row">
+            <span class="muted" style="font-size:10.5px">400</span>
+            <input type="range" id="dpiSlider" min="400" max="6400" step="50" value="1600"
+                   oninput="document.getElementById('vDpi').textContent=this.value+' DPI'"
+                   onchange="post('hid_dpi',{dpi:+this.value})">
+            <span class="muted" style="font-size:10.5px">6400</span>
+          </div>
         </div>
-        <div class="row-between">
+        <div class="row-between" style="padding-bottom:0">
           <span style="font-size:12px;font-weight:600" id="lRate">Report Rate (Polling)</span>
           <div class="seg" id="rateSeg">
             <button data-hz="1000">1000 Hz</button>
@@ -471,21 +517,52 @@
             <button data-hz="125">125 Hz</button>
           </div>
         </div>
-        <div class="row-between" id="rgbRow">
-          <span style="font-size:12px;font-weight:600" id="lRgb">LIGHTSYNC RGB</span>
-          <div class="seg" id="rgbSeg">
-            <button data-rgb="Off (Eco)">Off</button>
-            <button data-rgb="Fixed">Fixed</button>
-            <button data-rgb="Breathing">Breathing</button>
-            <button data-rgb="Cycle">Cycle</button>
-          </div>
-        </div>
-        <div id="rgbColorRow" style="display:flex;align-items:center;gap:8px;margin-top:4px">
-          <span class="muted" id="lColor">Color:</span>
-          <div id="swatchRow" style="display:flex;gap:8px"></div>
-        </div>
       </div>
       <div id="hidUnavailMsg" class="muted" style="display:none;padding:8px 0"></div>
+    </div>
+
+    <div class="card" id="rgbCard" style="display:none">
+      <div class="row-between" id="rgbRow" style="padding-top:0">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <strong style="font-size:13.5px" id="lRgb">LIGHTSYNC RGB</strong>
+          <span class="pill" id="rgbCapBadge" style="color:var(--accent);font-size:10.5px;padding:2px 7px">0x8071</span>
+        </div>
+        <div class="seg" id="rgbSeg">
+          <button data-rgb="Off (Eco)">Off</button>
+          <button data-rgb="Fixed">Fixed</button>
+          <button data-rgb="Breathing">Breathing</button>
+          <button data-rgb="Cycle">Cycle</button>
+          <button data-rgb="Strip" id="btnRgbStrip" style="display:none">Strip</button>
+        </div>
+      </div>
+      <div id="rgbColorRow" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="muted" id="lColor" style="font-size:12px">Color:</span>
+          <div id="swatchRow" style="display:flex;align-items:center;gap:7px"></div>
+          <label class="color-pick-wrap" title="Custom color">
+            <input type="color" id="rgbCustomColor" value="#38BDF8" />
+          </label>
+        </div>
+        <button class="btn-sec" id="btnPaintAllLeds" style="display:none" onclick="paintAllStripLeds()">Paint All</button>
+      </div>
+      <div id="rgbStripEditor" style="display:none">
+        <div class="strip-tray">
+          <div class="strip-bar" id="ledStripBar"></div>
+          <div class="strip-labels">
+            <span id="lStripMain">Main Bar (LEDs 1&ndash;5)</span>
+            <span id="lStripBranch">Y-Branch (6&ndash;8)</span>
+          </div>
+        </div>
+        <div class="strip-presets">
+          <div class="preset-pills" id="stripPresetRow">
+            <button class="strip-preset-btn" data-sp="Battery"><span class="mini-grad" style="background:linear-gradient(90deg,#EF4444,#F59E0B,#22C55E)"></span><span id="pBattery">Battery Bar</span></button>
+            <button class="strip-preset-btn" data-sp="Aurora"><span class="mini-grad" style="background:linear-gradient(90deg,#A855F7,#3B82F6,#22D3EE)"></span><span id="pAurora">Aurora</span></button>
+            <button class="strip-preset-btn" data-sp="Rainbow"><span class="mini-grad" style="background:linear-gradient(90deg,#EF4444,#F59E0B,#22C55E,#06B6D4,#3B82F6,#A855F7)"></span><span id="pRainbow">Rainbow</span></button>
+            <button class="strip-preset-btn" data-sp="Sunset"><span class="mini-grad" style="background:linear-gradient(90deg,#F59E0B,#FB7185,#EC4899,#A855F7)"></span><span id="pSunset">Sunset</span></button>
+          </div>
+        </div>
+        <div class="muted" id="stripBatteryNote" style="display:none;font-size:11px;margin-top:6px"></div>
+      </div>
     </div>
   </div>
 
@@ -563,7 +640,7 @@
       <div style="font-size:12px;font-weight:700;margin:4px 0" id="diagTotal">Total Active RAM: --</div>
       <div style="font-size:12px;font-weight:600;color:var(--comp);margin:4px 0" id="diagLaunch">UI Ready Time: --</div>
       <div class="row-between" style="margin-top:8px;padding-bottom:0">
-        <span class="muted" id="updStatus">Version 3.0.5 (GitHub Release source)</span>
+        <span class="muted" id="updStatus">Version 3.0.6 (GitHub Release source)</span>
         <div style="display:flex;gap:6px;align-items:center">
           <button class="btn-primary" id="btnInstallUpd" style="display:none;background:var(--green);color:#041208" onclick="startApplyUpdate()">Install Update</button>
           <button class="btn-primary" id="btnCheckUpd" onclick="startCheckUpdate()">Check for Updates</button>
@@ -573,8 +650,8 @@
   </div>
 
   <div class="footer">
-    <span id="footLeft">Mouse Battery &amp; Control v3.0.5</span>
-    <span id="footRight">Host RAM: --</span>
+    <span id="footLeft">Mouse Battery &amp; Control v3.0.6</span>
+    <span id="footRight">Not Connected</span>
   </div>
 
   <div class="toast-bar" id="toastBar"></div>
@@ -604,6 +681,11 @@
 <script>
   const DPI_STAGES = [800, 1200, 1600, 2400, 3200];
   const RGB_SWATCHES = ['#38BDF8', '#22C55E', '#A855F7', '#EF4444', '#F59E0B', '#F8FAFC'];
+  const STRIP_PRESETS = {
+    Aurora: ['#A855F7', '#8B5CF6', '#6366F1', '#3B82F6', '#0EA5E9', '#06B6D4', '#22D3EE', '#67E8F9'],
+    Rainbow: ['#EF4444', '#F97316', '#FACC15', '#22C55E', '#06B6D4', '#3B82F6', '#8B5CF6', '#EC4899'],
+    Sunset: ['#F59E0B', '#FB923C', '#F97316', '#FB7185', '#F43F5E', '#EC4899', '#D946EF', '#A855F7']
+  };
   const I18N = {
     en: {
       title: 'Mouse Battery & Control', refresh: 'Refresh', battery: 'BATTERY', charging: 'CHARGING',
@@ -623,14 +705,25 @@
       addGame: '+ Game', swap: 'Swap Primary & Secondary Buttons',
       hidTitle: 'DPI Speeds & Report Rate', openGhub: 'Open G HUB',
       mode: 'Mouse Mode', slot: 'Onboard Profile', dpi: 'Hardware DPI', rate: 'Report Rate (Polling)',
-      rgb: 'LIGHTSYNC RGB', color: 'Color:',
+      rgb: 'LIGHTSYNC RGB', color: 'Color:', paintAll: 'Paint All',
+      stripMain: 'Main Bar (LEDs 1–5)', stripBranch: 'Y-Branch (6–8)',
+      pBattery: 'Battery Bar', pAurora: 'Aurora', pRainbow: 'Rainbow', pSunset: 'Sunset',
+      stripBatNote: 'Live battery gauge active — LEDs update automatically as your mouse drains or charges.',
+      rgbOff: 'Off', rgbFixed: 'Fixed', rgbBreath: 'Breathing', rgbCycle: 'Cycle', rgbStrip: 'Strip',
       appearance: 'Appearance', theme: 'Appearance Theme', accentMode: 'Accent Color',
       compAcc: 'Complementary Palette Accents', lang: 'Language',
       behavior: 'App Behavior', startMin: 'Start Quietly in System Tray', closeTray: 'Close to System Tray', autoStart: 'Start Automatically with Windows',
       localPrefs: 'Preferences Backup',
       localDesc: 'Settings and battery history auto-save to %LOCALAPPDATA%\\MouseBatteryControl (safe if Downloads is cleaned). Export or import a backup anytime.',
       expBtn: 'Export Preferences (.json)', impBtn: 'Import Preferences (.json)',
-      diagTitle: 'Runtime Diagnostics & Updates', checkUpd: 'Check for Updates', checkingUpd: 'Checking...', installUpd: 'Install Update', updating: 'Updating...',
+      diagTitle: 'Runtime Diagnostics & Updates', accPair: 'Accent \u2194 Complement',
+      diagExe: (kb, b) => `Executable Size: ${kb} KB (${b} bytes)`,
+      diagHost: (ws, pv) => `Host RAM: ${ws} MB WS / ${pv} MB Priv`,
+      diagChild: (n, ws, pv) => `WebView2 Child RAM (${n} procs): ${ws} MB WS / ${pv} MB Priv`,
+      diagTotal: (ws, pv) => `Total Active RAM: ${ws} MB WS / ${pv} MB Priv`,
+      diagLaunch: (ms) => `WebView2 UI Ready (this launch): ${ms} ms`,
+      footConn: (fw, live, conn) => live ? `HID++ Live${fw ? ' \u2022 FW ' + fw : ''}` : conn,
+      checkUpd: 'Check for Updates', checkingUpd: 'Checking...', installUpd: 'Install Update', updating: 'Updating...',
       close: 'Close', learnedTitle: 'Learned So Far', aboutTitle: 'About Mouse Battery & Control',
       customIconTip: 'Click to choose custom mouse icon',
       noMouse: 'NO MOUSE', noMouseMeta: 'Connect a Logitech mouse or open G HUB to monitor battery',
@@ -658,14 +751,25 @@
       addGame: '+ Игра', swap: 'Поменять местами кнопки мыши',
       hidTitle: 'DPI и частота опроса', openGhub: 'Открыть G HUB',
       mode: 'Режим мыши', slot: 'Профиль памяти', dpi: 'Аппаратный DPI', rate: 'Частота опроса',
-      rgb: 'LIGHTSYNC RGB', color: 'Цвет:',
+      rgb: 'LIGHTSYNC RGB', color: 'Цвет:', paintAll: 'Залить все',
+      stripMain: 'Основная полоса (1–5)', stripBranch: 'Ответвление (6–8)',
+      pBattery: 'Индикатор заряда', pAurora: 'Аврора', pRainbow: 'Радуга', pSunset: 'Закат',
+      stripBatNote: 'Живой индикатор заряда активен — светодиоды обновляются автоматически при разряде и зарядке.',
+      rgbOff: 'Выкл', rgbFixed: 'Статич.', rgbBreath: 'Дыхание', rgbCycle: 'Цикл', rgbStrip: 'Лента',
       appearance: 'Оформление', theme: 'Тема оформления', accentMode: 'Цвет акцента',
       compAcc: 'Комплементарные акценты', lang: 'Язык интерфейса',
       behavior: 'Поведение приложения', startMin: 'Тихий запуск в трее', closeTray: 'Сворачивать в трей при закрытии', autoStart: 'Запускать с Windows',
       localPrefs: 'Резервная копия настроек',
       localDesc: 'Настройки и история заряда сохраняются в %LOCALAPPDATA%\\MouseBatteryControl (не потеряются при очистке Загрузок). Доступен экспорт и импорт.',
       expBtn: 'Экспорт настроек (.json)', impBtn: 'Импорт настроек (.json)',
-      diagTitle: 'Диагностика и обновления', checkUpd: 'Проверить обновления', checkingUpd: 'Проверка...', installUpd: 'Установить обновление', updating: 'Обновление...',
+      diagTitle: 'Диагностика и обновления', accPair: 'Акцент \u2194 Комплемент',
+      diagExe: (kb, b) => `Размер EXE: ${kb} КБ (${b} байт)`,
+      diagHost: (ws, pv) => `ОЗУ хоста: ${ws} МБ WS / ${pv} МБ Priv`,
+      diagChild: (n, ws, pv) => `ОЗУ WebView2 (${n} проц.): ${ws} МБ WS / ${pv} МБ Priv`,
+      diagTotal: (ws, pv) => `Всего активного ОЗУ: ${ws} МБ WS / ${pv} МБ Priv`,
+      diagLaunch: (ms) => `Загрузка интерфейса: ${ms} мс`,
+      footConn: (fw, live, conn) => live ? `HID++ активен${fw ? ' \u2022 FW ' + fw : ''}` : conn,
+      checkUpd: 'Проверить обновления', checkingUpd: 'Проверка...', installUpd: 'Установить обновление', updating: 'Обновление...',
       close: 'Закрыть', learnedTitle: 'Накопленная статистика', aboutTitle: 'О программе Mouse Battery & Control',
       customIconTip: 'Нажмите, чтобы выбрать свою иконку мыши',
       noMouse: 'НЕТ МЫШИ', noMouseMeta: 'Подключите мышь Logitech или откройте G HUB',
@@ -689,7 +793,88 @@
   let hoverRaf = 0;
   let rgbMode = 'Fixed';
   let rgbColor = '#38BDF8';
+  let rgbStripPreset = 'Aurora';
+  let rgbStripColors = STRIP_PRESETS.Aurora.slice();
+  let selectedLedIdx = 0;
+  let isPaintingLeds = false;
   let toastTimer = null;
+
+  function computeBatteryBarPreview(pct, charging) {
+    const p = Math.max(0, Math.min(100, Number(pct) || 0));
+    const lit = p > 0 ? Math.max(1, Math.min(8, Math.ceil((p / 100) * 8))) : 1;
+    const out = [];
+    for (let i = 0; i < 8; i++) {
+      if (i >= lit) { out.push('#000000'); continue; }
+      if (charging) out.push(i === lit - 1 ? '#6EEBFF' : '#00C8FF');
+      else if (p <= 15) out.push('#FF2020');
+      else if (p <= 35) out.push('#FFA500');
+      else out.push('#22D760');
+    }
+    return out;
+  }
+
+  function sendRgbUpdate() {
+    post('hid_rgb', {
+      mode: rgbMode,
+      color: rgbColor,
+      preset: rgbStripPreset,
+      strip_colors: rgbStripColors
+    });
+  }
+
+  function renderLedStripBar() {
+    const bar = document.getElementById('ledStripBar');
+    if (!bar) return;
+    const displayCols = rgbStripPreset === 'Battery'
+      ? computeBatteryBarPreview(state && typeof state.battery_pct === 'number' ? state.battery_pct : 50, state && state.charging)
+      : rgbStripColors;
+    bar.innerHTML = '';
+    for (let i = 0; i < 8; i++) {
+      if (i === 5) {
+        const div = document.createElement('div');
+        div.className = 'strip-div';
+        bar.appendChild(div);
+      }
+      const hex = (displayCols[i] || '#000000').toUpperCase();
+      const seg = document.createElement('button');
+      seg.type = 'button';
+      seg.className = 'led-seg' + (rgbStripPreset !== 'Battery' && selectedLedIdx === i ? ' selected' : '');
+      const isOff = hex === '#000000';
+      seg.style.background = isOff ? '#171C26' : hex;
+      seg.style.boxShadow = isOff ? 'none' : `0 0 11px ${hex}99, inset 0 1px 0 rgba(255,255,255,0.35)`;
+      seg.title = `LED ${i + 1}: ${isOff ? 'Off' : hex}`;
+      seg.onmousedown = (e) => {
+        e.preventDefault();
+        selectedLedIdx = i;
+        rgbStripPreset = 'Custom';
+        rgbStripColors[i] = rgbColor.toUpperCase();
+        isPaintingLeds = true;
+        renderLedStripBar();
+      };
+      seg.onmouseenter = () => {
+        if (!isPaintingLeds) return;
+        selectedLedIdx = i;
+        rgbStripPreset = 'Custom';
+        rgbStripColors[i] = rgbColor.toUpperCase();
+        renderLedStripBar();
+      };
+      bar.appendChild(seg);
+    }
+    document.querySelectorAll('#stripPresetRow button').forEach(b => {
+      b.classList.toggle('active', b.getAttribute('data-sp') === rgbStripPreset);
+    });
+    const note = document.getElementById('stripBatteryNote');
+    if (note) {
+      note.style.display = rgbStripPreset === 'Battery' ? 'block' : 'none';
+    }
+  }
+
+  function paintAllStripLeds() {
+    rgbStripPreset = 'Custom';
+    rgbStripColors = Array(8).fill(rgbColor.toUpperCase());
+    renderLedStripBar();
+    sendRgbUpdate();
+  }
 
   let lastTabsSig = '';
   let lastDevMenuSig = '';
@@ -899,7 +1084,36 @@
     if (!b) return;
     rgbMode = b.getAttribute('data-rgb');
     document.querySelectorAll('#rgbSeg button').forEach(x => x.classList.toggle('active', x === b));
-    post('hid_rgb', { mode: rgbMode, color: rgbColor });
+    if (rgbMode === 'Strip') renderLedStripBar();
+    sendRgbUpdate();
+  });
+  document.getElementById('stripPresetRow').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-sp]');
+    if (!b) return;
+    const sp = b.getAttribute('data-sp');
+    rgbStripPreset = sp;
+    if (STRIP_PRESETS[sp]) rgbStripColors = STRIP_PRESETS[sp].slice();
+    renderLedStripBar();
+    sendRgbUpdate();
+  });
+  document.getElementById('rgbCustomColor').addEventListener('change', (e) => {
+    const hex = (e.target.value || '#38BDF8').toUpperCase();
+    rgbColor = hex;
+    if (rgbMode === 'Strip') {
+      rgbStripPreset = 'Custom';
+      rgbStripColors[selectedLedIdx] = hex;
+      renderLedStripBar();
+    } else if (rgbMode.startsWith('Off') || rgbMode === 'Cycle') {
+      rgbMode = 'Fixed';
+      document.querySelectorAll('#rgbSeg button').forEach(x => x.classList.toggle('active', x.getAttribute('data-rgb') === 'Fixed'));
+    }
+    sendRgbUpdate();
+  });
+  window.addEventListener('mouseup', () => {
+    if (isPaintingLeds) {
+      isPaintingLeds = false;
+      sendRgbUpdate();
+    }
   });
   document.getElementById('rangeSeg').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-range]');
@@ -1426,7 +1640,7 @@
       : (isRu ? 'Нет данных' : 'Not detected');
     const hidTxt = hid.connected ? (isRu ? 'Активен' : 'Active') : (isRu ? 'Недоступен' : 'Unavailable');
     document.getElementById('aboutBody').innerHTML = `
-      <div><strong>${isRu ? 'Версия' : 'Version'}:</strong> v3.0.5</div>
+      <div><strong>${isRu ? 'Версия' : 'Version'}:</strong> v3.0.6</div>
       <div><strong>${isRu ? 'Активная мышь' : 'Active Mouse'}:</strong> ${escHtml(state.device_name)} (${pctTxt})</div>
       <div><strong>${isRu ? 'Прошивка' : 'Firmware'}:</strong> ${escHtml(hid.firmware || (isRu ? 'Неизвестно' : 'Unknown'))} &bull; <strong>HID++ Live:</strong> ${hidTxt}</div>
       <div style="margin-top:8px"><strong>${isRu ? 'Особенности архитектуры' : 'Architecture Highlights'}:</strong></div>
@@ -1485,6 +1699,20 @@
     document.getElementById('lRate').textContent = L.rate;
     document.getElementById('lRgb').textContent = L.rgb;
     document.getElementById('lColor').textContent = L.color;
+    document.getElementById('btnPaintAllLeds').textContent = L.paintAll;
+    document.getElementById('lStripMain').textContent = L.stripMain;
+    document.getElementById('lStripBranch').textContent = L.stripBranch;
+    document.getElementById('pBattery').textContent = L.pBattery;
+    document.getElementById('pAurora').textContent = L.pAurora;
+    document.getElementById('pRainbow').textContent = L.pRainbow;
+    document.getElementById('pSunset').textContent = L.pSunset;
+    document.getElementById('stripBatteryNote').textContent = L.stripBatNote;
+    const rgbLabels = { 'Off (Eco)': L.rgbOff, 'Fixed': L.rgbFixed, 'Breathing': L.rgbBreath, 'Cycle': L.rgbCycle, 'Strip': L.rgbStrip };
+    document.querySelectorAll('#rgbSeg button').forEach(b => {
+      const k = b.getAttribute('data-rgb');
+      if (rgbLabels[k]) b.textContent = rgbLabels[k];
+    });
+    document.getElementById('lAccPair').textContent = L.accPair;
 
     document.getElementById('tAppearanceCard').textContent = L.appearance;
     document.getElementById('lTheme').textContent = L.theme;
@@ -1519,12 +1747,13 @@
     state.child_count = t.child_count;
     state.child_ws_kb = t.child_ws_kb;
     state.child_priv_kb = t.child_priv_kb;
+    const lang = (state.config && state.config.language) || 'en';
+    const L = I18N[lang] || I18N.en;
     document.getElementById('vIdle').textContent = t.idle_seconds < 60 ? `${Math.round(t.idle_seconds)} s` : `${(t.idle_seconds / 60).toFixed(1)} m`;
-    document.getElementById('diagHost').textContent = `Host RAM: ${(t.ws_kb / 1024).toFixed(2)} MB WS / ${(t.priv_kb / 1024).toFixed(2)} MB Priv`;
-    document.getElementById('diagChild').textContent = `WebView2 Child RAM (${t.child_count} procs): ${(t.child_ws_kb / 1024).toFixed(2)} MB WS / ${(t.child_priv_kb / 1024).toFixed(2)} MB Priv`;
+    document.getElementById('diagHost').textContent = L.diagHost((t.ws_kb / 1024).toFixed(2), (t.priv_kb / 1024).toFixed(2));
+    document.getElementById('diagChild').textContent = L.diagChild(t.child_count, (t.child_ws_kb / 1024).toFixed(2), (t.child_priv_kb / 1024).toFixed(2));
     const totWs = (t.ws_kb + t.child_ws_kb) / 1024, totPriv = (t.priv_kb + t.child_priv_kb) / 1024;
-    document.getElementById('diagTotal').textContent = `Total Active RAM: ${totWs.toFixed(2)} MB WS / ${totPriv.toFixed(2)} MB Priv`;
-    document.getElementById('footRight').textContent = `Host: ${(t.ws_kb / 1024).toFixed(1)} MB  |  Total: ${totWs.toFixed(1)} MB WS`;
+    document.getElementById('diagTotal').textContent = L.diagTotal(totWs.toFixed(2), totPriv.toFixed(2));
   }
 
   function applyState(s) {
@@ -1683,6 +1912,14 @@
       });
     }
 
+    // Restore persisted RGB preferences
+    if (cfg.rgb_mode) rgbMode = cfg.rgb_mode;
+    if (cfg.rgb_color) rgbColor = cfg.rgb_color.toUpperCase();
+    if (cfg.rgb_strip_preset) rgbStripPreset = cfg.rgb_strip_preset;
+    if (Array.isArray(cfg.rgb_strip_colors) && cfg.rgb_strip_colors.length === 8) {
+      rgbStripColors = cfg.rgb_strip_colors.map(c => String(c || '#38BDF8').toUpperCase());
+    }
+
     const hid = s.hidpp || {};
     const hb = document.getElementById('hidBadge');
     hb.textContent = hid.connected ? L.hidLive : L.hidUnavail;
@@ -1690,9 +1927,22 @@
     document.getElementById('hidControlsBody').style.display = hid.connected ? 'block' : 'none';
     document.getElementById('hidUnavailMsg').style.display = hid.connected ? 'none' : 'block';
     document.getElementById('hidUnavailMsg').textContent = L.hidUnavailMsg;
-    document.getElementById('rgbRow').style.display = hid.has_rgb ? 'flex' : 'none';
-    document.getElementById('rgbColorRow').style.display = hid.has_rgb ? 'flex' : 'none';
+    const showRgbCard = !!(hid.connected && hid.has_rgb);
+    const hasPerKey = !!(hid.has_perkey_rgb);
+    document.getElementById('rgbCard').style.display = showRgbCard ? 'block' : 'none';
+    document.getElementById('btnRgbStrip').style.display = hasPerKey ? 'inline-block' : 'none';
+    document.getElementById('rgbCapBadge').textContent = hasPerKey
+      ? `${hid.perkey_zone_count || 8}-LED Per-Zone`
+      : 'LIGHTSYNC 0x8071';
+    if (!hasPerKey && rgbMode === 'Strip') rgbMode = 'Fixed';
+    const isStrip = hasPerKey && rgbMode === 'Strip';
+    document.getElementById('rgbStripEditor').style.display = isStrip ? 'block' : 'none';
+    document.getElementById('btnPaintAllLeds').style.display = isStrip ? 'inline-block' : 'none';
+    document.getElementById('rgbCustomColor').value = rgbColor;
     document.getElementById('vDpi').textContent = hid.dpi ? `${hid.dpi} DPI` : '--';
+    if (hid.dpi && document.activeElement !== document.getElementById('dpiSlider')) {
+      document.getElementById('dpiSlider').value = Math.max(400, Math.min(6400, hid.dpi));
+    }
     document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('active', (b.getAttribute('data-mode') === 'onboard' ? 1 : 2) === hid.onboard_mode));
 
     const slotSig = `${hid.profile_count || 5}:${hid.onboard_profile}`;
@@ -1731,30 +1981,36 @@
         b.dataset.hex = hex;
         b.style.background = hex;
         b.onclick = () => {
-          rgbColor = hex;
-          if (rgbMode.startsWith('Off') || rgbMode === 'Cycle') {
+          rgbColor = hex.toUpperCase();
+          document.getElementById('rgbCustomColor').value = rgbColor;
+          if (rgbMode === 'Strip') {
+            rgbStripPreset = 'Custom';
+            rgbStripColors[selectedLedIdx] = rgbColor;
+            renderLedStripBar();
+          } else if (rgbMode.startsWith('Off') || rgbMode === 'Cycle') {
             rgbMode = 'Fixed';
             document.querySelectorAll('#rgbSeg button').forEach(x => x.classList.toggle('active', x.getAttribute('data-rgb') === 'Fixed'));
           }
           Array.from(swr.children).forEach(x => x.classList.toggle('active', x.dataset.hex === rgbColor));
-          post('hid_rgb', { mode: rgbMode, color: hex });
+          sendRgbUpdate();
         };
         swr.appendChild(b);
       });
     }
     Array.from(swr.children).forEach(b => b.classList.toggle('active', b.dataset.hex === rgbColor));
+    if (isStrip) renderLedStripBar();
 
     // Settings & Diagnostics
     document.getElementById('swComp').classList.toggle('on', !!cfg.complementary_accent);
     document.getElementById('swStartMin').classList.toggle('on', !!cfg.start_minimized);
     document.getElementById('swTray').classList.toggle('on', !!cfg.close_to_tray);
     document.getElementById('swAuto').classList.toggle('on', !!s.autostart);
-    document.getElementById('diagExe').textContent = `Executable Size: ${(s.exe_bytes/1024).toFixed(1)} KB (${s.exe_bytes} bytes)`;
-    document.getElementById('diagHost').textContent = `Host RAM: ${(s.ws_kb/1024).toFixed(2)} MB WS / ${(s.priv_kb/1024).toFixed(2)} MB Priv`;
-    document.getElementById('diagChild').textContent = `WebView2 Child RAM (${s.child_count} procs): ${(s.child_ws_kb/1024).toFixed(2)} MB WS / ${(s.child_priv_kb/1024).toFixed(2)} MB Priv`;
+    document.getElementById('diagExe').textContent = L.diagExe((s.exe_bytes/1024).toFixed(1), s.exe_bytes);
+    document.getElementById('diagHost').textContent = L.diagHost((s.ws_kb/1024).toFixed(2), (s.priv_kb/1024).toFixed(2));
+    document.getElementById('diagChild').textContent = L.diagChild(s.child_count, (s.child_ws_kb/1024).toFixed(2), (s.child_priv_kb/1024).toFixed(2));
     const totWs = (s.ws_kb + s.child_ws_kb) / 1024, totPriv = (s.priv_kb + s.child_priv_kb) / 1024;
-    document.getElementById('diagTotal').textContent = `Total Active RAM: ${totWs.toFixed(2)} MB WS / ${totPriv.toFixed(2)} MB Priv`;
-    document.getElementById('diagLaunch').textContent = `WebView2 UI Ready (this launch): ${(s.launch_ms || 0).toFixed(1)} ms`;
+    document.getElementById('diagTotal').textContent = L.diagTotal(totWs.toFixed(2), totPriv.toFixed(2));
+    document.getElementById('diagLaunch').textContent = L.diagLaunch((s.launch_ms || 0).toFixed(1));
     if (s.update_status) document.getElementById('updStatus').textContent = s.update_status;
     if (s.update_status && s.update_status !== 'Checking for updates...') {
       isCheckingUpdate = false;
@@ -1780,7 +2036,7 @@
       hdrBadge.style.display = 'none';
       btnInst.style.display = 'none';
     }
-    document.getElementById('footRight').textContent = `Host: ${(s.ws_kb/1024).toFixed(1)} MB  |  Total: ${totWs.toFixed(1)} MB WS`;
+    document.getElementById('footRight').textContent = L.footConn(hid.firmware || '', !!hid.connected, s.connection || '');
 
     if (s.toast) showToast(s.toast);
     renderTabs();

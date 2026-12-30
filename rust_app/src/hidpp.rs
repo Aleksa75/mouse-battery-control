@@ -2,6 +2,8 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
+use std::thread;
+use std::time::Duration;
 
 pub type Handle = *mut c_void;
 
@@ -470,6 +472,117 @@ pub fn scan_hidpp_batteries() -> Vec<HidppDeviceReading> {
     results
 }
 
+pub const G502X_VISUAL_TO_ZONE: [u8; 8] = [3, 4, 5, 6, 7, 2, 8, 1];
+
+#[derive(Clone, Debug, Default)]
+pub struct RgbClusterInfo {
+    pub index: u8,
+    pub off_idx: Option<u8>,
+    pub static_idx: Option<u8>,
+    pub breathing_idx: Option<u8>,
+    pub cycle_idx: Option<u8>,
+    pub cycle_is_sat: bool,
+    pub effect_count: u8,
+}
+
+pub fn parse_8081_bitmap_page(page: u8, bitmap14: &[u8]) -> Vec<u8> {
+    let mut zones = Vec::new();
+    let start_bit: usize = if page == 0 { 1 } else { 0 };
+    for bit_in_page in start_bit..112 {
+        let byte_idx = bit_in_page / 8;
+        let bit_idx = bit_in_page % 8;
+        if byte_idx >= bitmap14.len() {
+            break;
+        }
+        if (bitmap14[byte_idx] & (1u8 << bit_idx)) != 0 {
+            let zone_id = (page as u16) * 112 + (bit_in_page as u16);
+            if zone_id <= 255 {
+                zones.push(zone_id as u8);
+            }
+        }
+    }
+    zones
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_8071_effect_params(
+    cluster_idx: u8,
+    effect_idx: u8,
+    effect_id: u16,
+    r: u8,
+    g: u8,
+    b: u8,
+    period_ms: u16,
+    brightness: u8,
+    persist: bool,
+) -> [u8; 16] {
+    let mut data = [0u8; 16];
+    data[0] = cluster_idx;
+    data[1] = effect_idx;
+    let br = brightness.clamp(1, 100);
+    let per = period_ms.to_be_bytes();
+    match effect_id {
+        0x0000 => {}
+        0x0001 => {
+            data[2] = r;
+            data[3] = g;
+            data[4] = b;
+            if r != 0 || g != 0 || b != 0 {
+                data[5] = 0x02;
+            }
+        }
+        0x000A => {
+            data[2] = r;
+            data[3] = g;
+            data[4] = b;
+            data[5] = per[0];
+            data[6] = per[1];
+            data[8] = br;
+        }
+        0x0003 => {
+            data[7] = per[0];
+            data[8] = per[1];
+            data[9] = br;
+        }
+        0x0015 => {
+            data[3] = 0xFF;
+            data[8] = per[0];
+            data[9] = per[1];
+            data[10] = br;
+        }
+        _ => {}
+    }
+    data[12] = if persist { 0x01 } else { 0x00 };
+    data
+}
+
+pub fn compute_battery_bar_colors(pct: f64, charging: bool) -> [[u8; 3]; 8] {
+    let mut out = [[0u8; 3]; 8];
+    let p = pct.clamp(0.0, 100.0);
+    let lit = if p > 0.0 {
+        ((p / 100.0) * 8.0).ceil().clamp(1.0, 8.0) as usize
+    } else {
+        1
+    };
+    if charging {
+        for i in 0..lit {
+            out[i] = if i == lit - 1 { [110, 235, 255] } else { [0, 200, 255] };
+        }
+    } else {
+        let base = if p <= 15.0 {
+            [255, 32, 32]
+        } else if p <= 35.0 {
+            [255, 165, 0]
+        } else {
+            [34, 215, 96]
+        };
+        for slot in out.iter_mut().take(lit) {
+            *slot = base;
+        }
+    }
+    out
+}
+
 #[derive(Default, Clone, Debug)]
 pub struct HidppSnapshot {
     pub connected: bool,
@@ -480,6 +593,8 @@ pub struct HidppSnapshot {
     pub onboard_profile: Option<i32>,
     pub profile_count: i32,
     pub has_rgb: bool,
+    pub has_perkey_rgb: bool,
+    pub perkey_zone_count: usize,
 }
 
 pub struct HidppController {
@@ -491,7 +606,8 @@ pub struct HidppController {
     rgb_feat: Option<u8>,
     perkey_feat: Option<u8>,
     onboard_feat: Option<u8>,
-    rgb_clusters: u8,
+    rgb_cluster_list: Vec<RgbClusterInfo>,
+    perkey_zones: Vec<u8>,
     profile_count: i32,
     fast_poll_fails: u8,
 }
@@ -507,7 +623,8 @@ impl Default for HidppController {
             rgb_feat: None,
             perkey_feat: None,
             onboard_feat: None,
-            rgb_clusters: 0,
+            rgb_cluster_list: Vec::new(),
+            perkey_zones: Vec::new(),
             profile_count: 5,
             fast_poll_fails: 0,
         }
@@ -557,16 +674,56 @@ impl HidppController {
                             .and_then(|r| if r[4] != 0 { Some(r[4]) } else { None });
                         self.rgb_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_RGB_EFFECTS >> 8) as u8, FEAT_RGB_EFFECTS as u8], 45)
                             .and_then(|r| if r[4] != 0 { Some(r[4]) } else { None });
-                        self.rgb_clusters = 0;
+                        self.rgb_cluster_list.clear();
                         if let Some(rf) = self.rgb_feat {
-                            if let Some(ci) = hidpp_request(h, idx, rf, 0x00, &[], 45) {
-                                self.rgb_clusters = ci[4].min(4);
+                            if let Some(ci) = hidpp_request(h, idx, rf, 0x00, &[0xFF, 0xFF, 0x00], 45) {
+                                let cluster_count = ci[6].min(4);
+                                for c in 0..cluster_count {
+                                    let mut info_c = RgbClusterInfo {
+                                        index: c,
+                                        ..Default::default()
+                                    };
+                                    if let Some(cl_r) = hidpp_request(h, idx, rf, 0x00, &[c, 0xFF], 45) {
+                                        let eff_cnt = cl_r[8].min(16);
+                                        info_c.effect_count = eff_cnt;
+                                        for j in 0..eff_cnt {
+                                            if let Some(ef_r) = hidpp_request(h, idx, rf, 0x00, &[c, j, 0x00, 0x00], 45) {
+                                                let eff_id = ((ef_r[6] as u16) << 8) | (ef_r[7] as u16);
+                                                match eff_id {
+                                                    0x0000 => info_c.off_idx = Some(j),
+                                                    0x0001 => info_c.static_idx = Some(j),
+                                                    0x000A => info_c.breathing_idx = Some(j),
+                                                    0x0003 => {
+                                                        info_c.cycle_idx = Some(j);
+                                                        info_c.cycle_is_sat = false;
+                                                    }
+                                                    0x0015 if info_c.cycle_idx.is_none() => {
+                                                        info_c.cycle_idx = Some(j);
+                                                        info_c.cycle_is_sat = true;
+                                                    }
+                                                    _ => {}
+                                                }
+                                            }
+                                        }
+                                    }
+                                    self.rgb_cluster_list.push(info_c);
+                                }
                             }
                         }
                         self.fw_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_FW_VERSION >> 8) as u8, FEAT_FW_VERSION as u8], 45)
                             .and_then(|r| if r[4] != 0 { Some(r[4]) } else { None });
                         self.perkey_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_PERKEY_LIGHTING >> 8) as u8, FEAT_PERKEY_LIGHTING as u8], 45)
                             .and_then(|r| if r[4] != 0 { Some(r[4]) } else { None });
+                        self.perkey_zones.clear();
+                        if let Some(pk) = self.perkey_feat {
+                            for page in 0..3u8 {
+                                if let Some(pr) = hidpp_request(h, idx, pk, 0x00, &[0x00, page, 0x00], 45) {
+                                    self.perkey_zones.extend(parse_8081_bitmap_page(page, &pr[6..20]));
+                                }
+                            }
+                            self.perkey_zones.sort_unstable();
+                            self.perkey_zones.dedup();
+                        }
                         self.onboard_feat = hidpp_request(h, idx, 0x00, 0x00, &[(FEAT_ONBOARD_PROFILES >> 8) as u8, FEAT_ONBOARD_PROFILES as u8], 45)
                             .and_then(|r| if r[4] != 0 { Some(r[4]) } else { None });
                         self.profile_count = 5;
@@ -606,6 +763,14 @@ impl HidppController {
         None
     }
 
+    fn req_with_wake_retry(&mut self, feat: Option<u8>, func_id: u8, params: &[u8]) -> Option<[u8; HIDPP_LONG_LEN]> {
+        if let Some(r) = self.req(feat, func_id, params) {
+            return Some(r);
+        }
+        thread::sleep(Duration::from_millis(70));
+        self.req(feat, func_id, params)
+    }
+
     pub fn read_snapshot(&mut self) -> HidppSnapshot {
         if self.handle.is_none() && !self.connect() {
             return HidppSnapshot::default();
@@ -615,6 +780,8 @@ impl HidppController {
             connected: false,
             profile_count: self.profile_count,
             has_rgb: self.rgb_feat.is_some() || self.perkey_feat.is_some(),
+            has_perkey_rgb: self.perkey_feat.is_some() && !self.perkey_zones.is_empty(),
+            perkey_zone_count: self.perkey_zones.len(),
             ..Default::default()
         };
         if let Some(cnt_r) = self.req(self.fw_feat, 0x00, &[]) {
@@ -705,80 +872,164 @@ impl HidppController {
 
     pub fn set_rgb_mode(&mut self, mode: &str, r: u8, g: u8, b: u8) -> (bool, String) {
         if self.handle.is_none() && !self.connect() {
-            return (false, "HID++ device not connected".into());
+            return (false, "Mouse is asleep or not connected".into());
         }
-        if self.rgb_feat.is_none() && self.perkey_feat.is_none() {
-            return (false, "No 0x8071/0x8081 RGB feature found".into());
-        }
+        let Some(rf) = self.rgb_feat else {
+            return (false, "Device does not expose 0x8071 LIGHTSYNC RGB".into());
+        };
         let api_mode = if mode.starts_with("Off") { "Off" } else { mode };
-        let (rr, gg, bb) = if api_mode == "Off" { (0, 0, 0) } else { (r, g, b) };
 
-        let claim_sw = |this: &mut Self, val: u8| -> bool {
-            let Some(rf) = this.rgb_feat else { return false; };
-            this.req(Some(rf), 0x07, &[val]).is_some()
-                || this.req(Some(rf), 0x07, &[0xFF, val]).is_some()
+        // Claim SW control with flags=6 (effect engine stays live until commit) & wake RGB power
+        let claim6 = self.req_with_wake_retry(Some(rf), 0x05, &[0x01, 0x03, 0x06]).is_some();
+        let _ = self.req(Some(rf), 0x08, &[0x01, 0x01]);
+
+        let fallback_cluster = [RgbClusterInfo {
+            index: 0,
+            off_idx: Some(0),
+            static_idx: Some(1),
+            breathing_idx: Some(2),
+            cycle_idx: Some(3),
+            cycle_is_sat: false,
+            effect_count: 4,
+        }];
+        let clusters: &[RgbClusterInfo] = if self.rgb_cluster_list.is_empty() {
+            &fallback_cluster
+        } else {
+            &self.rgb_cluster_list
         };
 
-        if self.perkey_feat.is_some() {
-            if api_mode == "Cycle" {
-                let sw_rel = claim_sw(self, 0x00);
-                let mut cyc = false;
-                if let Some(rf) = self.rgb_feat {
-                    cyc = self.req(Some(rf), 0x01, &[0x00, 0x03, 0, 0, 0, 0, 0, 0x13, 0x88, 0x64]).is_some();
+        let mut applied = false;
+        for cl in clusters.iter().cloned().collect::<Vec<_>>() {
+            let (eff_idx, eff_id) = match api_mode {
+                "Off" => {
+                    if let Some(i) = cl.off_idx { (i, 0x0000u16) }
+                    else if let Some(i) = cl.static_idx { (i, 0x0001u16) }
+                    else { continue; }
                 }
-                let ok = sw_rel || cyc;
-                return (ok, format!("RGB Cycle (swRel={} clCyc={} f8071={:?})", sw_rel, cyc, self.rgb_feat));
-            }
-
-            let sw_ok = claim_sw(self, 0x01);
-            let p1 = [1, rr, gg, bb, 2, rr, gg, bb, 3, rr, gg, bb, 4, rr, gg, bb];
-            let p2 = [5, rr, gg, bb, 6, rr, gg, bb, 7, rr, gg, bb, 8, rr, gg, bb];
-            let z1 = self.req(self.perkey_feat, 0x01, &p1).is_some();
-            let z5 = self.req(self.perkey_feat, 0x01, &p2).is_some();
-            let mut rng = false;
-            if !z1 || !z5 {
-                rng = self.req(self.perkey_feat, 0x05, &[1, 8, rr, gg, bb]).is_some();
-            }
-            let f7 = self.req(self.perkey_feat, 0x07, &[0x00, 0x00, 0x00, 0x00, 0x00]).is_some();
-            let f4 = if !f7 { self.req(self.perkey_feat, 0x04, &[0x00]).is_some() } else { false };
-
-            let mut br_ok = false;
-            if api_mode == "Breathing" && self.rgb_feat.is_some() && !(f7 || f4) {
-                br_ok = self.req(self.rgb_feat, 0x01, &[0x00, 0x0A, rr, gg, bb, 0x0B, 0xB8, 0x00, 0x64]).is_some();
-            }
-
-            let ok = ((z1 || z5 || rng) && (f7 || f4)) || br_ok;
-            let diag = format!(
-                "RGB {} [8081: sw={} z1={} z5={} rng={} f7={} f4={}{}]",
-                api_mode,
-                sw_ok as u8,
-                z1 as u8,
-                z5 as u8,
-                rng as u8,
-                f7 as u8,
-                f4 as u8,
-                if api_mode == "Breathing" { format!(" br={}", br_ok as u8) } else { String::new() }
+                "Fixed" => {
+                    let Some(i) = cl.static_idx else { continue; };
+                    (i, 0x0001u16)
+                }
+                "Breathing" => {
+                    let Some(i) = cl.breathing_idx else { continue; };
+                    (i, 0x000Au16)
+                }
+                "Cycle" => {
+                    let Some(i) = cl.cycle_idx else { continue; };
+                    (i, if cl.cycle_is_sat { 0x0015u16 } else { 0x0003u16 })
+                }
+                _ => {
+                    if let Some(i) = cl.off_idx { (i, 0x0000u16) } else { continue; }
+                }
+            };
+            let period_ms = if api_mode == "Breathing" { 3000 } else { 5000 };
+            let (rr, gg, bb) = if api_mode == "Off" { (0, 0, 0) } else { (r, g, b) };
+            let params = build_8071_effect_params(
+                cl.index,
+                eff_idx,
+                eff_id,
+                rr,
+                gg,
+                bb,
+                period_ms,
+                100,
+                true,
             );
-            return (ok, diag);
-        }
-
-        let mut ok = false;
-        let sw_ok = claim_sw(self, 0x01);
-        if let Some(rf) = self.rgb_feat {
-            let count = self.rgb_clusters.max(1).min(4);
-            for c_idx in 0..count {
-                let params_vec: Vec<u8> = match api_mode {
-                    "Off" => vec![c_idx, 0x00],
-                    "Fixed" => vec![c_idx, 0x01, rr, gg, bb, 0x00, 0x00],
-                    "Cycle" => vec![c_idx, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x13, 0x88, 0x64],
-                    "Breathing" => vec![c_idx, 0x0A, rr, gg, bb, 0x0B, 0xB8, 0x00, 0x64],
-                    _ => vec![c_idx, 0x00],
-                };
-                if self.req(Some(rf), 0x01, &params_vec).is_some() {
-                    ok = true;
-                }
+            if self.req_with_wake_retry(Some(rf), 0x01, &params).is_some() {
+                applied = true;
             }
         }
-        (ok, format!("RGB {} [8071: sw={} ok={}]", api_mode, sw_ok as u8, ok as u8))
+
+        // Upgrade SW control from flags=6 to flags=5 after effect commit
+        let _ = self.req(Some(rf), 0x05, &[0x01, 0x03, 0x05]);
+
+        if applied || claim6 {
+            let msg = match api_mode {
+                "Off" => "RGB turned Off".to_string(),
+                "Fixed" => format!("RGB set to Fixed (#{:02X}{:02X}{:02X})", r, g, b),
+                "Breathing" => format!("RGB set to Breathing (#{:02X}{:02X}{:02X})", r, g, b),
+                "Cycle" => "RGB set to Color Cycle".to_string(),
+                _ => format!("RGB set to {}", api_mode),
+            };
+            (applied, msg)
+        } else {
+            (false, "Mouse did not respond (wiggle mouse to wake)".into())
+        }
+    }
+
+    pub fn set_rgb_per_led(&mut self, visual_colors: &[[u8; 3]]) -> (bool, String) {
+        if self.handle.is_none() && !self.connect() {
+            return (false, "Mouse is asleep or not connected".into());
+        }
+        let Some(pk) = self.perkey_feat else {
+            return (false, "Device does not expose 0x8081 per-LED RGB".into());
+        };
+        if self.perkey_zones.is_empty() {
+            return (false, "No 0x8081 LED zones reported by mouse".into());
+        }
+        if visual_colors.is_empty() {
+            return (false, "No LED colors provided".into());
+        }
+
+        if let Some(rf) = self.rgb_feat {
+            let _ = self.req_with_wake_retry(Some(rf), 0x05, &[0x01, 0x03, 0x06]);
+            let _ = self.req(Some(rf), 0x08, &[0x01, 0x01]);
+            // Observed G502 X Plus per-key takeover prep sequence
+            let prep1: [u8; 16] = [
+                0xFF, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x20, 0x64, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+            ];
+            let oor_slot = self.rgb_cluster_list.first().map(|c| c.effect_count).unwrap_or(4).max(4);
+            let prep2: [u8; 16] = [
+                0xFF, oor_slot, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+            ];
+            let _ = self.req(Some(rf), 0x01, &prep1);
+            let _ = self.req(Some(rf), 0x01, &prep2);
+        }
+
+        let is_g502x_strip = self.perkey_zones.as_slice() == [1, 2, 3, 4, 5, 6, 7, 8] && visual_colors.len() == 8;
+        let mut pairs: Vec<(u8, [u8; 3])> = Vec::with_capacity(visual_colors.len());
+        if is_g502x_strip {
+            for (i, &col) in visual_colors.iter().enumerate() {
+                pairs.push((G502X_VISUAL_TO_ZONE[i], col));
+            }
+        } else {
+            for (i, &zid) in self.perkey_zones.iter().enumerate() {
+                let col = visual_colors[i % visual_colors.len()];
+                pairs.push((zid, col));
+            }
+        }
+
+        let mut wrote_any = false;
+        for chunk in pairs.chunks(4) {
+            let mut pkt = [0u8; 16];
+            for (ci, &(zid, rgb)) in chunk.iter().enumerate() {
+                pkt[ci * 4] = zid;
+                pkt[ci * 4 + 1] = rgb[0];
+                pkt[ci * 4 + 2] = rgb[1];
+                pkt[ci * 4 + 3] = rgb[2];
+            }
+            if self.req_with_wake_retry(Some(pk), 0x01, &pkt).is_some() {
+                wrote_any = true;
+            }
+        }
+
+        let frame_end = [0u8; 16];
+        let mut committed = self.req(Some(pk), 0x07, &frame_end).is_some();
+        if !committed {
+            thread::sleep(Duration::from_millis(20));
+            committed = self.req(Some(pk), 0x07, &frame_end).is_some();
+        }
+
+        if let Some(rf) = self.rgb_feat {
+            let _ = self.req(Some(rf), 0x05, &[0x01, 0x03, 0x05]);
+        }
+
+        if wrote_any && committed {
+            (true, "Applied 8-LED strip pattern".into())
+        } else {
+            (false, "Mouse did not respond (wiggle mouse to wake)".into())
+        }
     }
 }

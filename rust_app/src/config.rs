@@ -14,6 +14,16 @@ pub const VALID_ACCENT_MODES: [&str; 2] = ["Windows", "Default"];
 pub const VALID_LANGUAGES: [&str; 2] = ["en", "ru"];
 pub const VALID_ACCEL_MODES: [&str; 3] = ["Off", "On", "Auto"];
 pub const VALID_SOUNDS: [&str; 6] = ["Default", "Reminder", "Alarm", "Chime", "Mail", "Silent"];
+pub const VALID_RGB_MODES: [&str; 5] = ["Off (Eco)", "Fixed", "Breathing", "Cycle", "Strip"];
+pub const VALID_RGB_STRIP_PRESETS: [&str; 5] = ["Custom", "Battery", "Aurora", "Rainbow", "Sunset"];
+pub const DEFAULT_RGB_STRIP_COLORS: [&str; 8] = [
+    "#A855F7", "#8B5CF6", "#6366F1", "#3B82F6", "#0EA5E9", "#06B6D4", "#22D3EE", "#67E8F9",
+];
+
+pub fn is_valid_hex_color(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 7 && b[0] == b'#' && b[1..].iter().all(|c| c.is_ascii_hexdigit())
+}
 
 const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
 const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
@@ -237,6 +247,10 @@ pub struct AppConfig {
     pub advertised_capacity_mah: i32,
     pub update_source: Option<String>,
     pub auto_fetch_mouse_icons: bool,
+    pub rgb_mode: String,
+    pub rgb_color: String,
+    pub rgb_strip_preset: String,
+    pub rgb_strip_colors: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -270,6 +284,10 @@ impl Default for AppConfig {
             advertised_capacity_mah: 500,
             update_source: Some("github:Aleksa75/mouse-battery-control".to_string()),
             auto_fetch_mouse_icons: false,
+            rgb_mode: "Fixed".to_string(),
+            rgb_color: "#38BDF8".to_string(),
+            rgb_strip_preset: "Aurora".to_string(),
+            rgb_strip_colors: DEFAULT_RGB_STRIP_COLORS.iter().map(|s| (*s).to_string()).collect(),
         }
     }
 }
@@ -495,6 +513,48 @@ pub fn validate_config(raw: &JsonVal, base: &AppConfig, strict: bool) -> Result<
             _ => {}
         }
     }
+    if let Some(v) = raw.get("rgb_mode") {
+        cfg.rgb_mode = val_enum(v, "rgb_mode", &VALID_RGB_MODES, &base.rgb_mode, strict)?;
+    }
+    if let Some(v) = raw.get("rgb_color") {
+        match v.as_str() {
+            Some(s) if is_valid_hex_color(s) => cfg.rgb_color = s.to_ascii_uppercase(),
+            _ if strict => return Err("rgb_color must be a #RRGGBB hex color".to_string()),
+            _ => {}
+        }
+    }
+    if let Some(v) = raw.get("rgb_strip_preset") {
+        cfg.rgb_strip_preset = val_enum(
+            v,
+            "rgb_strip_preset",
+            &VALID_RGB_STRIP_PRESETS,
+            &base.rgb_strip_preset,
+            strict,
+        )?;
+    }
+    if let Some(v) = raw.get("rgb_strip_colors") {
+        if let Some(arr) = v.as_arr() {
+            let mut cols = Vec::with_capacity(8);
+            for item in arr.iter().take(8) {
+                match item.as_str() {
+                    Some(s) if is_valid_hex_color(s) => cols.push(s.to_ascii_uppercase()),
+                    _ if strict => return Err("rgb_strip_colors entries must be #RRGGBB hex colors".to_string()),
+                    _ => {}
+                }
+            }
+            if strict && (arr.len() != 8 || cols.len() != 8) {
+                return Err("rgb_strip_colors must contain 8 #RRGGBB hex colors".to_string());
+            }
+            if !cols.is_empty() {
+                while cols.len() < 8 {
+                    cols.push(DEFAULT_RGB_STRIP_COLORS[cols.len()].to_string());
+                }
+                cfg.rgb_strip_colors = cols;
+            }
+        } else if strict {
+            return Err("rgb_strip_colors must be a list of 8 #RRGGBB hex colors".to_string());
+        }
+    }
 
     Ok(cfg)
 }
@@ -545,6 +605,13 @@ impl AppConfig {
             self.update_source.as_ref().map(|s| JsonVal::Str(s.clone())).unwrap_or(JsonVal::Null),
         ));
         entries.push(("auto_fetch_mouse_icons".into(), JsonVal::Bool(self.auto_fetch_mouse_icons)));
+        entries.push(("rgb_mode".into(), JsonVal::Str(self.rgb_mode.clone())));
+        entries.push(("rgb_color".into(), JsonVal::Str(self.rgb_color.clone())));
+        entries.push(("rgb_strip_preset".into(), JsonVal::Str(self.rgb_strip_preset.clone())));
+        entries.push((
+            "rgb_strip_colors".into(),
+            JsonVal::Arr(self.rgb_strip_colors.iter().map(|s| JsonVal::Str(s.clone())).collect()),
+        ));
         JsonVal::Obj(entries)
     }
 }
