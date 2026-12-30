@@ -412,6 +412,72 @@
       border-color: var(--accent);
     }
 
+    .rgb-mock-box {
+      margin-top: 12px;
+      background: var(--card-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+
+    .mock-strip-tray {
+      background: #090C12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .mock-strip-div {
+      width: 1.5px;
+      height: 18px;
+      background: rgba(148, 163, 184, 0.3);
+      border-radius: 2px;
+      margin: 0 2px;
+      flex-shrink: 0;
+    }
+
+    .mock-led {
+      flex: 1;
+      height: 14px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      transition: background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .rgb-presets-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+
+    .rgb-preset-btn {
+      background: var(--card);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 4px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .rgb-preset-btn:hover {
+      border-color: var(--accent);
+    }
+
+    .rgb-preset-btn.active {
+      background: var(--seg-selected);
+      border-color: var(--accent);
+    }
+
     /* Sections */
     .section {
       padding: 46px 0;
@@ -692,7 +758,8 @@
           <h1 data-i18n="hero_title">Never get caught with a dead wireless mouse again.</h1>
           <p class="hero-sub" data-i18n="hero_sub">
             An ultra-light, ad-free Windows tray app that shows your wireless mouse battery right by the clock,
-            learns how fast your battery drains, warns you before it dies, and puts mouse speed &amp; Logitech HID++ controls one click away.
+            learns how fast your battery drains, warns you before it dies, and gives you custom DPI (400–6400),
+            polling rate, and hardware-verified LIGHTSYNC RGB with an 8-LED Battery Bar one click away.
           </p>
           <div class="cta-row">
             <a id="download-btn" class="btn-primary" href="https://github.com/Aleksa75/mouse-battery-control/releases/latest/download/MouseBatteryControl.exe" download="MouseBatteryControl.exe">
@@ -765,6 +832,17 @@
               <button class="rate-btn" type="button" data-hz="125" data-mw="2">125 Hz</button>
             </div>
           </div>
+
+          <div class="rgb-mock-box">
+            <div class="rate-label" data-i18n="mock_rgb_label">Try 8-LED LIGHTSYNC Strip:</div>
+            <div class="mock-strip-tray" id="mock-led-bar" aria-label="Interactive 8-LED strip preview"></div>
+            <div class="rgb-presets-row" role="group" aria-label="LIGHTSYNC strip presets">
+              <button class="rgb-preset-btn active" type="button" data-rgb-preset="Aurora" data-i18n="mock_p_aurora">Aurora</button>
+              <button class="rgb-preset-btn" type="button" data-rgb-preset="Battery" data-i18n="mock_p_battery">Battery Bar</button>
+              <button class="rgb-preset-btn" type="button" data-rgb-preset="Rainbow" data-i18n="mock_p_rainbow">Rainbow</button>
+              <button class="rgb-preset-btn" type="button" data-rgb-preset="Sunset" data-i18n="mock_p_sunset">Sunset</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -797,8 +875,8 @@
 
           <article class="card">
             <div class="card-icon" aria-hidden="true">🖱️</div>
-            <h3 data-i18n="f4_title">Mouse &amp; Logitech Controls</h3>
-            <p data-i18n="f4_desc">Adjust Windows pointer speed, scroll speed, button swap, and auto game acceleration — plus live DPI, polling rate, LIGHTSYNC RGB, and onboard profiles for Logitech HID++ 2.0 mice.</p>
+            <h3 data-i18n="f4_title">Mouse, DPI &amp; LIGHTSYNC RGB Strip</h3>
+            <p data-i18n="f4_desc">Adjust Windows pointer speed, scroll lines, button swap, and auto game acceleration — plus custom 400–6400 DPI slider, polling rate (125–1000 Hz), hardware-verified LIGHTSYNC RGB (Off/Fixed/Breathing/Cycle), and an interactive 8-LED Per-Zone Strip with live Battery Bar on Logitech HID++ 2.0 mice.</p>
           </article>
 
           <article class="card">
@@ -869,7 +947,7 @@
         <div class="faq-list">
           <details>
             <summary data-i18n="q1_t">Does it work with any wireless mouse?</summary>
-            <p data-i18n="q1_a">It supports Logitech wireless mice (via G HUB or direct USB / Lightspeed HID++ receiver) and works alongside any Windows mouse for pointer speed, scroll lines, button swap, and auto game acceleration; Logitech HID++ 2.0 mice also unlock live DPI, polling rate, LIGHTSYNC RGB, and onboard profiles.</p>
+            <p data-i18n="q1_a">It supports Logitech wireless mice (via G HUB or direct USB / Lightspeed HID++ receiver) and works alongside any Windows mouse for pointer speed, scroll lines, button swap, and auto game acceleration; Logitech HID++ 2.0 mice also unlock custom 400–6400 DPI, polling rate (125–1000 Hz), onboard profiles, hardware-verified LIGHTSYNC RGB (Off/Fixed/Breathing/Cycle), and an interactive 8-LED Per-Zone Strip with a live Battery Bar preset.</p>
           </details>
 
           <details>
@@ -925,7 +1003,7 @@
         theme_to_dark: "🌙 Dark",
         hero_eyebrow: "Native Rust Tray Host + Lazy Edge WebView2",
         hero_title: "Never get caught with a dead wireless mouse again.",
-        hero_sub: "An ultra-light, ad-free Windows tray app that shows your wireless mouse battery right by the clock, learns how fast your battery drains, warns you before it dies, and puts mouse speed & Logitech HID++ controls one click away.",
+        hero_sub: "An ultra-light, ad-free Windows tray app that shows your wireless mouse battery right by the clock, learns how fast your battery drains, warns you before it dies, and gives you custom DPI (400–6400), polling rate, and hardware-verified LIGHTSYNC RGB with an 8-LED Battery Bar one click away.",
         hero_download: `Download from GitHub (${APP_VERSION})`,
         hero_how: "How to Install",
         chip_win: "Windows 10 / 11 (64-bit)",
@@ -939,6 +1017,11 @@
         mock_status_k: "Tray Icon",
         mock_status_v: "Live 85% badge",
         mock_rate_label: "Try polling rate impact (live forecast):",
+        mock_rgb_label: "Try 8-LED LIGHTSYNC Strip:",
+        mock_p_aurora: "Aurora",
+        mock_p_battery: "Battery Bar",
+        mock_p_rainbow: "Rainbow",
+        mock_p_sunset: "Sunset",
         feat_title: "What It Does",
         feat_sub: "Designed to stay quietly in your taskbar until you need it — no bloated driver suites or logins.",
         f1_title: "Live System Tray Battery",
@@ -947,8 +1030,8 @@
         f2_desc: "Records real active-use sessions to project hours left, plot unstretched zoomable 24h/7d/30d history charts, and estimate battery health.",
         f3_title: "Timely Windows Alerts",
         f3_desc: "Sends native Windows notifications at low/critical thresholds or when your mouse won't last through the evening.",
-        f4_title: "Mouse & Logitech Controls",
-        f4_desc: "Adjust Windows pointer speed, scroll speed, button swap, and auto game acceleration — plus live DPI, polling rate, LIGHTSYNC RGB, and onboard profiles for Logitech HID++ 2.0 mice.",
+        f4_title: "Mouse, DPI & LIGHTSYNC RGB Strip",
+        f4_desc: "Adjust Windows pointer speed, scroll lines, button swap, and auto game acceleration — plus custom 400–6400 DPI slider, polling rate (125–1000 Hz), hardware-verified LIGHTSYNC RGB (Off/Fixed/Breathing/Cycle), and an interactive 8-LED Per-Zone Strip with live Battery Bar on Logitech HID++ 2.0 mice.",
         f5_title: "Themes & Complementary Accents",
         f5_desc: "Choose Dark, Light, or System themes (+ hidden Matrix easter egg) with Windows accent & complementary accent color pairing, drag-to-reorder tabs, and EN / RU languages.",
         f6_title: "Zero Bloat, Atomic Backup & Diagnostics",
@@ -973,7 +1056,7 @@
         ss_desc: "Because this is a free personal utility without a paid Microsoft developer certificate, Windows may show <em>“Windows protected your PC”</em> the first time you open it. After checking the SHA-256 above matches your download from GitHub, click <strong>More info</strong> → <strong>Run anyway</strong>.",
         faq_title: "Frequently Asked Questions",
         q1_t: "Does it work with any wireless mouse?",
-        q1_a: "It supports Logitech wireless mice (via G HUB or direct USB / Lightspeed HID++ receiver) and works alongside any Windows mouse for pointer speed, scroll lines, button swap, and auto game acceleration; Logitech HID++ 2.0 mice also unlock live DPI, polling rate, LIGHTSYNC RGB, and onboard profiles.",
+        q1_a: "It supports Logitech wireless mice (via G HUB or direct USB / Lightspeed HID++ receiver) and works alongside any Windows mouse for pointer speed, scroll lines, button swap, and auto game acceleration; Logitech HID++ 2.0 mice also unlock custom 400–6400 DPI, polling rate (125–1000 Hz), onboard profiles, hardware-verified LIGHTSYNC RGB (Off/Fixed/Breathing/Cycle), and an interactive 8-LED Per-Zone Strip with a live Battery Bar preset.",
         q2_t: "Does it slow down my PC or hurt gaming performance?",
         q2_a: "No. Written in native Rust with lazy WebView2 unloading, closing the window tears down the browser renderer completely so the tray host sits around ~2.5 MB private RAM with negligible CPU use.",
         q3_t: "Is any data sent anywhere?",
@@ -997,7 +1080,7 @@
         theme_to_dark: "🌙 Тёмная",
         hero_eyebrow: "Нативный Rust-трей + ленивый Edge WebView2",
         hero_title: "Беспроводная мышь больше не разрядится внезапно.",
-        hero_sub: "Сверхлёгкая программа без рекламы: показывает заряд мыши прямо в трее рядом с часами, изучает скорость разряда, предупреждает заранее и даёт быстрый доступ к скорости курсора и настройкам Logitech HID++.",
+        hero_sub: "Сверхлёгкая программа без рекламы: показывает заряд мыши прямо в трее рядом с часами, изучает скорость разряда, предупреждает заранее и даёт слайдер DPI (400–6400), частоту опроса и проверенную подсветку LIGHTSYNC RGB с 8-LED индикатором заряда.",
         hero_download: `Скачать с GitHub (${APP_VERSION})`,
         hero_how: "Как установить",
         chip_win: "Windows 10 / 11 (64-bit)",
@@ -1011,6 +1094,11 @@
         mock_status_k: "Иконка в трее",
         mock_status_v: "Живой значок 85%",
         mock_rate_label: "Проверьте влияние частоты опроса на время работы:",
+        mock_rgb_label: "Проверьте 8-LED ленту LIGHTSYNC:",
+        mock_p_aurora: "Аврора",
+        mock_p_battery: "Индикатор",
+        mock_p_rainbow: "Радуга",
+        mock_p_sunset: "Закат",
         feat_title: "Что умеет программа",
         feat_sub: "Тихо работает в системном трее без тяжёлых драйверных комбайнов и обязательных аккаунтов.",
         f1_title: "Заряд прямо в трее",
@@ -1019,8 +1107,8 @@
         f2_desc: "Запоминает реальные сессии использования, строит чёткий масштабируемый график за 24ч / 7д / 30д и оценивает здоровье аккумулятора.",
         f3_title: "Своевременные уведомления",
         f3_desc: "Отправляет системные уведомления Windows при низком или критическом заряде, или если заряда не хватит до вечера.",
-        f4_title: "Управление мышью и Logitech",
-        f4_desc: "Скорость курсора, прокрутка, инверсия кнопок и авто-ускорение для игр на любой мыши — плюс DPI, частота опроса, LIGHTSYNC RGB и профили памяти для Logitech HID++ 2.0.",
+        f4_title: "Мышь, DPI и 8-LED лента LIGHTSYNC",
+        f4_desc: "Скорость курсора, прокрутка, инверсия кнопок и авто-ускорение для игр — плюс слайдер DPI (400–6400), частота опроса (125–1000 Гц), проверенная подсветка LIGHTSYNC RGB (Выкл/Статич./Дыхание/Цикл) и 8-LED лента с живым индикатором заряда для Logitech HID++ 2.0.",
         f5_title: "Темы и комплементарные акценты",
         f5_desc: "Темы Тёмная, Светлая и Система (+ скрытая пасхалка Matrix), подбор акцента Windows и комплементарного цвета, перетаскивание вкладок и переключение EN / RU.",
         f6_title: "Без лишнего веса, бэкап и диагностика",
@@ -1045,7 +1133,7 @@
         ss_desc: "Поскольку это бесплатная личная утилита без платного сертификата Microsoft, Windows при первом запуске может показать <em>«Система Windows защитила ваш компьютер»</em>. Убедитесь, что SHA-256 совпадает с суммой выше и файл скачан с GitHub, затем нажмите <strong>Подробнее</strong> → <strong>Выполнить в любом случае</strong>.",
         faq_title: "Частые вопросы",
         q1_t: "Подойдёт ли программа для любой беспроводной мыши?",
-        q1_a: "Поддерживаются беспроводные мыши Logitech (через G HUB или напрямую через USB / Lightspeed HID++), а настройки курсора, прокрутки, кнопок и игрового ускорения работают с любой мышью Windows; модели Logitech HID++ 2.0 также открывают DPI, частоту опроса, LIGHTSYNC RGB и профили памяти.",
+        q1_a: "Поддерживаются беспроводные мыши Logitech (через G HUB или напрямую через USB / Lightspeed HID++), а настройки курсора, прокрутки, кнопок и игрового ускорения работают с любой мышью Windows; модели Logitech HID++ 2.0 также открывают слайдер DPI (400–6400), частоту опроса (125–1000 Гц), профили памяти, проверенный LIGHTSYNC RGB и интерактивную 8-LED ленту с живым индикатором заряда.",
         q2_t: "Она не нагружает ПК и не мешает играм?",
         q2_a: "Нет. Приложение написано на нативном Rust с ленивой выгрузкой WebView2: после закрытия окна браузерный процесс выгружается полностью, а фоновый значок в трее занимает около ~2.5 МБ ОЗУ.",
         q3_t: "Куда-то отправляются мои данные?",
@@ -1084,6 +1172,34 @@
     );
     if (currentTheme !== "light" && currentTheme !== "dark") currentTheme = "dark";
     let currentRateMw = 8;
+    let currentRgbPreset = "Aurora";
+    const MOCK_RGB_PRESETS = {
+      Aurora: ["#A855F7", "#8B5CF6", "#6366F1", "#3B82F6", "#0EA5E9", "#06B6D4", "#22D3EE", "#67E8F9"],
+      Battery: ["#22D760", "#22D760", "#22D760", "#22D760", "#22D760", "#22D760", "#22D760", "#171C26"],
+      Rainbow: ["#EF4444", "#F97316", "#FACC15", "#22C55E", "#06B6D4", "#3B82F6", "#8B5CF6", "#EC4899"],
+      Sunset: ["#F59E0B", "#FB923C", "#F97316", "#FB7185", "#F43F5E", "#EC4899", "#D946EF", "#A855F7"],
+    };
+
+    function renderMockLedStrip() {
+      const bar = document.getElementById("mock-led-bar");
+      if (!bar) return;
+      const cols = MOCK_RGB_PRESETS[currentRgbPreset] || MOCK_RGB_PRESETS.Aurora;
+      bar.innerHTML = "";
+      for (let i = 0; i < 8; i++) {
+        if (i === 5) {
+          const div = document.createElement("div");
+          div.className = "mock-strip-div";
+          bar.appendChild(div);
+        }
+        const led = document.createElement("div");
+        led.className = "mock-led";
+        const hex = cols[i];
+        const isOff = hex === "#171C26";
+        led.style.background = hex;
+        led.style.boxShadow = isOff ? "none" : `0 0 10px ${hex}99, inset 0 1px 0 rgba(255,255,255,0.35)`;
+        bar.appendChild(led);
+      }
+    }
 
     function updateMockupMetrics() {
       const totalMw = 6 + currentRateMw;
@@ -1164,8 +1280,18 @@
       }
     });
 
+    document.querySelectorAll(".rgb-preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".rgb-preset-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentRgbPreset = btn.getAttribute("data-rgb-preset") || "Aurora";
+        renderMockLedStrip();
+      });
+    });
+
     applyTheme(currentTheme);
     applyLanguage(currentLang);
+    renderMockLedStrip();
   </script>
 </body>
 </html>
