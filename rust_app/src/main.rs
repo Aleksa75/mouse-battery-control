@@ -17,7 +17,7 @@ use std::io::{self, Write};
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -31,8 +31,8 @@ use hidpp::{HidppController, HidppSnapshot};
 use json::{parse_json, JsonVal};
 use monitor::{
     append_history_with_status, evaluate_device, format_device_name, load_history,
-    parse_report_rate_hz, read_all_mouse_batteries, send_windows_toast, BatteryHealth,
-    DeviceBattery, DischargeSession, HistoryRec,
+    merge_device_batteries, parse_report_rate_hz, read_all_mouse_batteries_fast,
+    send_windows_toast, BatteryHealth, DeviceBattery, DischargeSession, HistoryRec,
 };
 use mouse::{
     detect_connection_type, get_autostart_enabled, get_idle_seconds, get_pointer_speed,
@@ -73,6 +73,7 @@ const WM_APP_UPDATE_READY: u32 = 0x8003;
 const WM_APP_UPDATE_CHECK_DONE: u32 = 0x8004;
 const WM_APP_UPDATE_APPLY_DONE: u32 = 0x8005;
 const WM_APP_FALLBACK_BALLOON: u32 = 0x8006;
+const WM_APP_HID_SCAN_DONE: u32 = 0x8007;
 
 static WM_TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static WINDOW_DPI: AtomicU32 = AtomicU32::new(96);
@@ -481,6 +482,43 @@ static BG_UPDATE_RESULT: Mutex<Option<UpdateCheckResult>> = Mutex::new(None);
 static MANUAL_CHECK_RESULT: Mutex<Option<UpdateCheckResult>> = Mutex::new(None);
 static UPDATE_APPLY_RESULT: Mutex<Option<Result<String, String>>> = Mutex::new(None);
 static FALLBACK_BALLOON_DATA: Mutex<Option<(String, String)>> = Mutex::new(None);
+static HID_SCAN_RESULT: Mutex<Option<Vec<DeviceBattery>>> = Mutex::new(None);
+static HID_SCAN_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+fn spawn_async_hid_battery_scan(hwnd: Hwnd) {
+    if HID_SCAN_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    let hwnd_val = hwnd as usize;
+    thread::spawn(move || {
+        let extra: Vec<DeviceBattery> = hidpp::scan_hidpp_batteries()
+            .into_iter()
+            .map(|hr| DeviceBattery {
+                device: hr.slug,
+                display_name: hr.display_name,
+                percentage: Some(hr.pct),
+                is_charging: hr.is_charging,
+                source: "hidpp".to_string(),
+                connection: hr.connection,
+                vendor_id: 0x046D,
+                product_id: hr.product_id,
+            })
+            .collect();
+        if let Ok(mut guard) = HID_SCAN_RESULT.lock() {
+            *guard = Some(extra);
+        }
+        HID_SCAN_IN_FLIGHT.store(false, Ordering::Release);
+        unsafe {
+            let target = hwnd_val as Hwnd;
+            if !target.is_null() && IsWindow(target) != 0 {
+                PostMessageW(target, WM_APP_HID_SCAN_DONE, 0, 0);
+            }
+        }
+    });
+}
 
 fn spawn_background_update_check(hwnd: Hwnd, update_source: Option<String>, delay_secs: u64) {
     let hwnd_val = hwnd as usize;
@@ -628,6 +666,9 @@ unsafe fn create_numeric_tray_icon(pct: i32, hex_col: &str) -> Handle {
 }
 
 fn sync_tray_icon(st: &mut AppState, remove_now: bool) {
+    if st.hwnd.is_null() {
+        return;
+    }
     unsafe {
         let mut nid: NotifyIconDataW = zeroed();
         nid.cb_size = size_of::<NotifyIconDataW>() as u32;
@@ -774,12 +815,7 @@ fn read_os_mouse_state(st: &mut AppState) {
     st.idle_seconds = get_idle_seconds();
 }
 
-fn refresh_battery_and_eval(st: &mut AppState, send_alerts: bool, save_history_sample: bool) {
-    st.history = load_history(st.cfg.max_history_days);
-    let mut all = read_all_mouse_batteries();
-    all.retain(|d| !st.cfg.hidden_devices.contains(&d.device));
-    st.devices = all;
-
+fn select_active_device(st: &mut AppState) {
     let chosen = if !st.selected_slug.is_empty() {
         st.devices.iter().find(|d| d.device == st.selected_slug).cloned()
     } else if let Some(ref f) = st.cfg.device_filter {
@@ -815,10 +851,9 @@ fn refresh_battery_and_eval(st: &mut AppState, send_alerts: bool, save_history_s
             product_id: 0,
         };
     }
+}
 
-    if !st.smoke_test {
-        st.hid_snap = st.hidpp.read_snapshot();
-    }
+fn eval_and_sync_state(st: &mut AppState, send_alerts: bool, save_history_sample: bool) {
     let eff_hz = st.hid_snap.report_rate_hz.or_else(|| Some(parse_report_rate_hz(&st.cfg.report_rate)));
 
     if save_history_sample && !st.smoke_test {
@@ -843,8 +878,31 @@ fn refresh_battery_and_eval(st: &mut AppState, send_alerts: bool, save_history_s
     }
 
     read_os_mouse_state(st);
-    measure_memory(st);
+    if st.smoke_test || (!st.hwnd.is_null() && unsafe { IsWindowVisible(st.hwnd) != 0 } && !st.wv2_view.is_null()) {
+        measure_memory(st);
+    }
     sync_tray_icon(st, false);
+}
+
+fn refresh_battery_and_eval(
+    st: &mut AppState,
+    send_alerts: bool,
+    save_history_sample: bool,
+    reload_history: bool,
+    allow_hidpp_sync: bool,
+) {
+    if reload_history || st.history.is_empty() {
+        st.history = load_history(st.cfg.max_history_days);
+    }
+    let mut all = read_all_mouse_batteries_fast(allow_hidpp_sync);
+    all.retain(|d| !st.cfg.hidden_devices.contains(&d.device));
+    st.devices = all;
+    select_active_device(st);
+
+    if !st.smoke_test && allow_hidpp_sync {
+        st.hid_snap = st.hidpp.read_snapshot();
+    }
+    eval_and_sync_state(st, send_alerts, save_history_sample);
 }
 
 fn sync_titlebar_theme(st: &AppState) {
@@ -1233,7 +1291,7 @@ fn handle_web_message(raw_json: &str) {
                             save_config(&st.cfg);
                             sync_titlebar_theme(&st);
                             reset_poll_timer(&st);
-                            refresh_battery_and_eval(&mut st, false, false);
+                            refresh_battery_and_eval(&mut st, false, false, true, false);
                             st.toast_msg = Some("Preferences imported & validated!".into());
                         }
                         Err(err) => {
@@ -1374,10 +1432,18 @@ fn handle_web_message(raw_json: &str) {
                     }
                     st.launch_captured = true;
                 }
+                if !st.smoke_test && !st.hid_snap.connected {
+                    st.hid_snap = st.hidpp.read_snapshot();
+                }
                 push_state_to_webview(&mut st);
             }
             "refresh" => {
-                refresh_battery_and_eval(&mut st, false, true);
+                let hwnd = st.hwnd;
+                refresh_battery_and_eval(&mut st, false, true, true, false);
+                if !st.smoke_test {
+                    st.hid_snap = st.hidpp.read_snapshot();
+                    spawn_async_hid_battery_scan(hwnd);
+                }
                 st.toast_msg = Some("Refreshed battery status".into());
                 push_state_to_webview(&mut st);
             }
@@ -1436,7 +1502,7 @@ fn handle_web_message(raw_json: &str) {
                     _ => {}
                 }
                 save_config(&st.cfg);
-                refresh_battery_and_eval(&mut st, false, false);
+                refresh_battery_and_eval(&mut st, false, false, false, false);
                 push_state_to_webview(&mut st);
             }
             "toggle" => {
@@ -1486,7 +1552,7 @@ fn handle_web_message(raw_json: &str) {
             "select_device" => {
                 if let Some(slug) = msg.get("slug").and_then(|v| v.as_str()) {
                     st.selected_slug = slug.to_string();
-                    refresh_battery_and_eval(&mut st, false, false);
+                    refresh_battery_and_eval(&mut st, false, false, false, false);
                     push_state_to_webview(&mut st);
                 }
             }
@@ -1496,14 +1562,14 @@ fn handle_web_message(raw_json: &str) {
                         st.cfg.hidden_devices.push(slug.to_string());
                         save_config(&st.cfg);
                     }
-                    refresh_battery_and_eval(&mut st, false, false);
+                    refresh_battery_and_eval(&mut st, false, false, false, false);
                     push_state_to_webview(&mut st);
                 }
             }
             "restore_hidden" => {
                 st.cfg.hidden_devices.clear();
                 save_config(&st.cfg);
-                refresh_battery_and_eval(&mut st, false, false);
+                refresh_battery_and_eval(&mut st, false, false, false, false);
                 push_state_to_webview(&mut st);
             }
             "preset" => {
@@ -1889,7 +1955,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                         }
                     }
                 } else if wp == TIMER_POLL {
-                    refresh_battery_and_eval(&mut st, true, true);
+                    refresh_battery_and_eval(&mut st, true, true, true, false);
+                    if st.devices.is_empty() {
+                        spawn_async_hid_battery_scan(hwnd);
+                    }
                     let now_s = monitor::now_epoch_secs();
                     if now_s - st.last_bg_update_check_s >= 21600.0 {
                         st.last_bg_update_check_s = now_s;
@@ -1993,6 +2062,37 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
             }
             0
         }
+        WM_APP_HID_SCAN_DONE => {
+            if let Some(extra) = HID_SCAN_RESULT.lock().ok().and_then(|mut g| g.take()) {
+                if !extra.is_empty() {
+                    APP.with(|cell| {
+                        let mut st = cell.borrow_mut();
+                        let prev_src = st.active_dev.source.clone();
+                        let prev_pct = st.active_dev.percentage;
+                        let prev_pid = st.active_dev.product_id;
+                        let prev_len = st.devices.len();
+                        let filtered_extra: Vec<DeviceBattery> = extra
+                            .into_iter()
+                            .filter(|d| !st.cfg.hidden_devices.contains(&d.device))
+                            .collect();
+                        let merged = merge_device_batteries(std::mem::take(&mut st.devices), filtered_extra);
+                        st.devices = merged;
+                        select_active_device(&mut st);
+                        let changed = st.devices.len() != prev_len
+                            || st.active_dev.source != prev_src
+                            || st.active_dev.percentage != prev_pct
+                            || st.active_dev.product_id != prev_pid;
+                        if changed {
+                            eval_and_sync_state(&mut st, false, true);
+                            if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
+                                push_state_to_webview(&mut st);
+                            }
+                        }
+                    });
+                }
+            }
+            0
+        }
         WM_COMMAND => {
             let cmd = wp & 0xFFFF;
             match cmd {
@@ -2004,7 +2104,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                 CMD_TRAY_REFRESH => {
                     APP.with(|cell| {
                         let mut st = cell.borrow_mut();
-                        refresh_battery_and_eval(&mut st, false, true);
+                        refresh_battery_and_eval(&mut st, false, true, true, false);
+                        if !st.smoke_test {
+                            st.hid_snap = st.hidpp.read_snapshot();
+                            spawn_async_hid_battery_scan(hwnd);
+                        }
                         if IsWindowVisible(hwnd) != 0 && !st.wv2_view.is_null() {
                             push_state_to_webview(&mut st);
                         }
@@ -2112,7 +2216,7 @@ fn main() {
             save_config(&st.cfg);
         }
         st.alert_state = load_state();
-        refresh_battery_and_eval(&mut st, false, true);
+        refresh_battery_and_eval(&mut st, false, true, true, false);
     });
 
     let hwnd = unsafe {
@@ -2235,6 +2339,7 @@ fn main() {
             st.cfg.update_source.clone()
         });
         spawn_background_update_check(hwnd, bg_src, 3);
+        spawn_async_hid_battery_scan(hwnd);
         unsafe {
             SetTimer(hwnd, TIMER_TICK_1S, 1000, null());
             let mut msg: Msg = zeroed();
@@ -2317,10 +2422,54 @@ mod tests {
 
     #[test]
     fn version_ordering() {
+        assert!(updater::parse_version("v3.0.4") > updater::parse_version("v3.0.3"));
         assert!(updater::parse_version("v3.0.3") > updater::parse_version("v3.0.2"));
         assert!(updater::parse_version("v3.0.2") > updater::parse_version("v3.0.1"));
         assert!(updater::parse_version("v3.0.1") > updater::parse_version("3.0.0"));
         assert_eq!(updater::parse_version("3.0.0"), updater::parse_version("v3.0.0"));
+    }
+
+    #[test]
+    fn merge_device_batteries_deduplicates_and_enriches_hidpp() {
+        let base = vec![DeviceBattery {
+            device: "g502x-plus".into(),
+            display_name: "G502X PLUS".into(),
+            percentage: None,
+            is_charging: false,
+            source: "lghub".into(),
+            connection: "lightspeed".into(),
+            vendor_id: 0x046D,
+            product_id: 0,
+        }];
+        let extra = vec![
+            DeviceBattery {
+                device: "g502x-plus".into(),
+                display_name: "G502X PLUS".into(),
+                percentage: Some(74.0),
+                is_charging: true,
+                source: "hidpp".into(),
+                connection: "usb".into(),
+                vendor_id: 0x046D,
+                product_id: 0xC095,
+            },
+            DeviceBattery {
+                device: "pro-x-superlight-2".into(),
+                display_name: "PRO X SUPERLIGHT 2".into(),
+                percentage: Some(91.0),
+                is_charging: false,
+                source: "hidpp".into(),
+                connection: "lightspeed".into(),
+                vendor_id: 0x046D,
+                product_id: 0xC54D,
+            },
+        ];
+        let merged = merge_device_batteries(base, extra);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].percentage, Some(74.0));
+        assert!(merged[0].is_charging);
+        assert_eq!(merged[0].product_id, 0xC095);
+        assert_eq!(merged[1].device, "pro-x-superlight-2");
+        assert_eq!(merged[1].percentage, Some(91.0));
     }
 
     #[test]

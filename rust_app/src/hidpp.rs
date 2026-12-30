@@ -300,7 +300,7 @@ fn read_packet_ov(h: Handle, out: &mut [u8; HIDPP_LONG_LEN], timeout_ms: u32) ->
     }
 }
 
-fn hidpp_request(h: Handle, dev_idx: u8, feat_idx: u8, func_id: u8, params: &[u8], timeout_ms: u32) -> Option<[u8; HIDPP_LONG_LEN]> {
+fn hidpp_request_probe(h: Handle, dev_idx: u8, feat_idx: u8, func_id: u8, params: &[u8], timeout_ms: u32) -> (Option<[u8; HIDPP_LONG_LEN]>, bool) {
     let mut pkt = [0u8; HIDPP_LONG_LEN];
     pkt[0] = HIDPP_LONG_REPORT_ID;
     pkt[1] = dev_idx;
@@ -310,23 +310,27 @@ fn hidpp_request(h: Handle, dev_idx: u8, feat_idx: u8, func_id: u8, params: &[u8
         pkt[4 + i] = b;
     }
     if !write_packet_ov(h, &pkt, timeout_ms) {
-        return None;
+        return (None, false);
     }
     for _ in 0..5 {
         let mut resp = [0u8; HIDPP_LONG_LEN];
         let Some(n) = read_packet_ov(h, &mut resp, timeout_ms) else {
-            return None;
+            return (None, false);
         };
         if n >= 4 && (resp[0] == 0x10 || resp[0] == 0x11) && resp[1] == dev_idx {
             if resp[2] == 0xFF || resp[2] == 0x8F {
-                return None;
+                return (None, true);
             }
             if resp[2] == feat_idx && (resp[3] & 0x0F) == SW_ID {
-                return Some(resp);
+                return (Some(resp), true);
             }
         }
     }
-    None
+    (None, false)
+}
+
+fn hidpp_request(h: Handle, dev_idx: u8, feat_idx: u8, func_id: u8, params: &[u8], timeout_ms: u32) -> Option<[u8; HIDPP_LONG_LEN]> {
+    hidpp_request_probe(h, dev_idx, feat_idx, func_id, params, timeout_ms).0
 }
 
 fn read_device_name_0005(h: Handle, dev_idx: u8) -> (Option<String>, Option<u8>) {
@@ -384,31 +388,45 @@ pub fn scan_hidpp_batteries() -> Vec<HidppDeviceReading> {
         let Some(h) = open_overlapped_rw(&info.path_w) else {
             continue;
         };
+        let mut iface_alive = false;
         for &dev_idx in &[0xFFu8, 0x01, 0x02, 0x03, 0x04] {
             let mut pct: Option<u8> = None;
             let mut charging = false;
 
-            if let Some(ul) = hidpp_request(h, dev_idx, 0x00, 0x00, &[(FEAT_UNIFIED_BATTERY >> 8) as u8, FEAT_UNIFIED_BATTERY as u8], 100) {
+            let (ul_opt, saw_hidpp) = hidpp_request_probe(
+                h,
+                dev_idx,
+                0x00,
+                0x00,
+                &[(FEAT_UNIFIED_BATTERY >> 8) as u8, FEAT_UNIFIED_BATTERY as u8],
+                45,
+            );
+            iface_alive |= saw_hidpp;
+
+            if let Some(ul) = ul_opt {
                 if ul[4] != 0 {
-                    if let Some(st) = hidpp_request(h, dev_idx, ul[4], 0x01, &[], 100) {
+                    if let Some(st) = hidpp_request(h, dev_idx, ul[4], 0x01, &[], 45) {
                         if st[4] <= 100 {
                             pct = Some(st[4]);
                             charging = matches!(st[6], 1 | 2 | 3);
                         }
                     }
-                }
-            }
-            if pct.is_none() {
-                if let Some(bl) = hidpp_request(h, dev_idx, 0x00, 0x00, &[(FEAT_BATTERY_STATUS >> 8) as u8, FEAT_BATTERY_STATUS as u8], 100) {
-                    if bl[4] != 0 {
-                        if let Some(st) = hidpp_request(h, dev_idx, bl[4], 0x00, &[], 100) {
-                            if st[4] <= 100 {
-                                pct = Some(st[4]);
-                                charging = matches!(st[6], 1 | 2 | 3);
+                } else {
+                    // Device answered 0x1004 lookup with "not supported" — fall back to legacy 0x1000.
+                    if let Some(bl) = hidpp_request(h, dev_idx, 0x00, 0x00, &[(FEAT_BATTERY_STATUS >> 8) as u8, FEAT_BATTERY_STATUS as u8], 45) {
+                        if bl[4] != 0 {
+                            if let Some(st) = hidpp_request(h, dev_idx, bl[4], 0x00, &[], 45) {
+                                if st[4] <= 100 {
+                                    pct = Some(st[4]);
+                                    charging = matches!(st[6], 1 | 2 | 3);
+                                }
                             }
                         }
                     }
                 }
+            }
+            if !iface_alive && dev_idx == 0x01 {
+                break;
             }
             let Some(p) = pct else { continue; };
             let (hw_name, dev_type) = read_device_name_0005(h, dev_idx);

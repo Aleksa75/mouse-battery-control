@@ -220,6 +220,12 @@ pub fn read_lghub_batteries() -> Vec<DeviceBattery> {
         return devs;
     }
 
+    // Fail fast if OS/sandbox denies read access instead of letting winsqlite3's VFS
+    // sleep-retry for ~2.9s on ERROR_ACCESS_DENIED.
+    if File::open(&db_path).is_err() {
+        return devs;
+    }
+
     let wsql = to_wide("winsqlite3.dll");
     let hsql = unsafe { LoadLibraryW(wsql.as_ptr()) };
     if hsql.is_null() {
@@ -231,15 +237,16 @@ pub fn read_lghub_batteries() -> Vec<DeviceBattery> {
         let tmp_dir = env::temp_dir().join("mbc_v3_lghub");
         let _ = fs::create_dir_all(&tmp_dir);
         let copy_db = tmp_dir.join("settings.db");
-        let _ = fs::copy(&db_path, &copy_db);
-        for sfx in ["-wal", "-shm"] {
-            let s = PathBuf::from(format!("{}{}", db_path.display(), sfx));
-            let d = PathBuf::from(format!("{}{}", copy_db.display(), sfx));
-            if s.is_file() {
-                let _ = fs::copy(s, d);
+        if fs::copy(&db_path, &copy_db).is_ok() {
+            for sfx in ["-wal", "-shm"] {
+                let s = PathBuf::from(format!("{}{}", db_path.display(), sfx));
+                let d = PathBuf::from(format!("{}{}", copy_db.display(), sfx));
+                if s.is_file() {
+                    let _ = fs::copy(s, d);
+                }
             }
+            raw_json = query_settings_db(hsql, &copy_db);
         }
-        raw_json = query_settings_db(hsql, &copy_db);
     }
     unsafe { FreeLibrary(hsql); }
 
@@ -287,19 +294,8 @@ fn is_same_mouse(a: &DeviceBattery, b: &DeviceBattery) -> bool {
     false
 }
 
-pub fn read_all_mouse_batteries() -> Vec<DeviceBattery> {
-    let mut merged = read_lghub_batteries();
-    for hr in scan_hidpp_batteries() {
-        let cand = DeviceBattery {
-            device: hr.slug,
-            display_name: hr.display_name,
-            percentage: Some(hr.pct),
-            is_charging: hr.is_charging,
-            source: "hidpp".to_string(),
-            connection: hr.connection,
-            vendor_id: 0x046D,
-            product_id: hr.product_id,
-        };
+pub fn merge_device_batteries(mut merged: Vec<DeviceBattery>, extra: Vec<DeviceBattery>) -> Vec<DeviceBattery> {
+    for cand in extra {
         if let Some(ex) = merged.iter_mut().find(|e| is_same_mouse(e, &cand)) {
             if ex.percentage.is_none() && cand.percentage.is_some() {
                 ex.percentage = cand.percentage;
@@ -313,6 +309,32 @@ pub fn read_all_mouse_batteries() -> Vec<DeviceBattery> {
         }
     }
     merged
+}
+
+pub fn read_all_mouse_batteries_fast(allow_hidpp_scan: bool) -> Vec<DeviceBattery> {
+    let merged = read_lghub_batteries();
+    if !allow_hidpp_scan {
+        return merged;
+    }
+    let extra = scan_hidpp_batteries()
+        .into_iter()
+        .map(|hr| DeviceBattery {
+            device: hr.slug,
+            display_name: hr.display_name,
+            percentage: Some(hr.pct),
+            is_charging: hr.is_charging,
+            source: "hidpp".to_string(),
+            connection: hr.connection,
+            vendor_id: 0x046D,
+            product_id: hr.product_id,
+        })
+        .collect();
+    merge_device_batteries(merged, extra)
+}
+
+#[allow(dead_code)]
+pub fn read_all_mouse_batteries() -> Vec<DeviceBattery> {
+    read_all_mouse_batteries_fast(true)
 }
 
 #[derive(Clone, Debug)]

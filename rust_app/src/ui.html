@@ -563,7 +563,7 @@
       <div style="font-size:12px;font-weight:700;margin:4px 0" id="diagTotal">Total Active RAM: --</div>
       <div style="font-size:12px;font-weight:600;color:var(--comp);margin:4px 0" id="diagLaunch">UI Ready Time: --</div>
       <div class="row-between" style="margin-top:8px;padding-bottom:0">
-        <span class="muted" id="updStatus">Version 3.0.3 (GitHub Release source)</span>
+        <span class="muted" id="updStatus">Version 3.0.4 (GitHub Release source)</span>
         <div style="display:flex;gap:6px;align-items:center">
           <button class="btn-primary" id="btnInstallUpd" style="display:none;background:var(--green);color:#041208" onclick="startApplyUpdate()">Install Update</button>
           <button class="btn-primary" id="btnCheckUpd" onclick="startCheckUpdate()">Check for Updates</button>
@@ -573,7 +573,7 @@
   </div>
 
   <div class="footer">
-    <span id="footLeft">Mouse Battery &amp; Control v3.0.3</span>
+    <span id="footLeft">Mouse Battery &amp; Control v3.0.4</span>
     <span id="footRight">Host RAM: --</span>
   </div>
 
@@ -1426,7 +1426,7 @@
       : (isRu ? 'Нет данных' : 'Not detected');
     const hidTxt = hid.connected ? (isRu ? 'Активен' : 'Active') : (isRu ? 'Недоступен' : 'Unavailable');
     document.getElementById('aboutBody').innerHTML = `
-      <div><strong>${isRu ? 'Версия' : 'Version'}:</strong> v3.0.3</div>
+      <div><strong>${isRu ? 'Версия' : 'Version'}:</strong> v3.0.4</div>
       <div><strong>${isRu ? 'Активная мышь' : 'Active Mouse'}:</strong> ${escHtml(state.device_name)} (${pctTxt})</div>
       <div><strong>${isRu ? 'Прошивка' : 'Firmware'}:</strong> ${escHtml(hid.firmware || (isRu ? 'Неизвестно' : 'Unknown'))} &bull; <strong>HID++ Live:</strong> ${hidTxt}</div>
       <div style="margin-top:8px"><strong>${isRu ? 'Особенности архитектуры' : 'Architecture Highlights'}:</strong></div>
